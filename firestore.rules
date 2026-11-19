@@ -28,6 +28,37 @@ service cloud.firestore {
         <= request.time + duration.value(6, 'h');
     }
 
+    // Branch users: staff limited to one branch, with per-section access
+    // ('none' | 'view' | 'edit') for subscribers, team (mentors + delivery
+    // executives), reports and revenue.
+    function isBranchUser() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/branchLogins/$(request.auth.uid));
+    }
+    function myBranchUserId() {
+      return get(/databases/$(database)/documents/branchLogins/$(request.auth.uid)).data.branchUserId;
+    }
+    function myBranchUser() {
+      return get(/databases/$(database)/documents/branchUsers/$(myBranchUserId())).data;
+    }
+    function branchAccess(section) {
+      return myBranchUser().get('permissions', {}).get(section, 'none');
+    }
+    function activeBranchUser() {
+      return isBranchUser() && myBranchUser().get('status', 'active') != 'inactive';
+    }
+    function canView(section) {
+      return activeBranchUser() && branchAccess(section) in ['view', 'edit'];
+    }
+    function canEdit(section) {
+      return activeBranchUser() && branchAccess(section) == 'edit';
+    }
+    // Plain field comparison so list queries filtered on branchId can be
+    // proven; a record without a branch is never in a branch user's branch.
+    function inMyBranch(data) {
+      return data.branchId == myBranchUser().branchId;
+    }
+
     match /enquiries/{docId} {
       allow create: if request.resource.data.status == 'new';
       allow read, update: if isAdmin();
@@ -36,21 +67,46 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+    match /branchUsers/{userId} {
+      allow read: if isAdmin() || (isBranchUser() && myBranchUserId() == userId);
+      allow write: if isAdmin();
+    }
+    match /branchLogins/{uid} {
+      allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow write: if isAdmin();
+    }
     match /subscribers/{docId} {
       allow read: if isAdmin()
         || (isMentor() && resource.data.mentorId == myMentorId())
-        || (isDeliveryExec() && myDeBranch() != null && resource.data.branchId == myDeBranch());
-      allow write: if isAdmin();
+        || (isDeliveryExec() && myDeBranch() != null && resource.data.branchId == myDeBranch())
+        || ((canView('subscribers') || canView('reports') || canView('revenue')) && inMyBranch(resource.data));
+      allow create: if isAdmin() || (canEdit('subscribers') && inMyBranch(request.resource.data));
+      allow update: if isAdmin()
+        || (canEdit('subscribers') && inMyBranch(resource.data) && inMyBranch(request.resource.data));
+      allow delete: if isAdmin();
     }
     match /deliveryExecutives/{deId} {
-      allow read: if isAdmin() || (isDeliveryExec() && deId == myDeId());
-      allow write: if isAdmin();
+      allow read: if isAdmin() || (isDeliveryExec() && deId == myDeId())
+        || ((canView('team') || canView('subscribers') || canView('reports')) && inMyBranch(resource.data));
+      allow create: if isAdmin() || (canEdit('team') && inMyBranch(request.resource.data));
+      allow update: if isAdmin()
+        || (canEdit('team') && inMyBranch(resource.data) && inMyBranch(request.resource.data));
+      allow delete: if isAdmin();
+    }
+    match /mentors/{mentorId} {
+      allow read: if isAdmin() || (isMentor() && mentorId == myMentorId())
+        || ((canView('team') || canView('subscribers') || canView('reports')) && inMyBranch(resource.data));
+      allow create: if isAdmin() || (canEdit('team') && inMyBranch(request.resource.data));
+      allow update: if isAdmin()
+        || (canEdit('team') && inMyBranch(resource.data) && inMyBranch(request.resource.data));
+      allow delete: if isAdmin();
     }
     // One doc per subscriber per day ({subscriberId}_{YYYY-MM-DD}). Any
     // executive in the subscriber's branch can tick meals as delivered.
     match /deliveries/{deliveryId} {
       allow read: if isAdmin()
-        || (isDeliveryExec() && myDeBranch() != null && resource.data.branchId == myDeBranch());
+        || (isDeliveryExec() && myDeBranch() != null && resource.data.branchId == myDeBranch())
+        || (canView('reports') && inMyBranch(resource.data));
       allow create, update: if isAdmin()
         || (isDeliveryExec() && myDeBranch() != null
             && request.resource.data.branchId == myDeBranch()
@@ -59,31 +115,44 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/subscribers/$(request.resource.data.subscriberId)).data.branchId == myDeBranch());
       allow delete: if isAdmin();
     }
+    // Branch users with team edit access can set up logins for their
+    // branch's mentors / executives.
     match /deliveryLogins/{uid} {
       allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
-      allow write: if isAdmin();
-    }
-    // Mentor / delivery executive ID proof files ({collection}_{personId}).
-    match /idProofs/{docId} {
-      allow read, write: if isAdmin();
-    }
-    match /mentors/{mentorId} {
-      allow read: if isAdmin() || (isMentor() && mentorId == myMentorId());
-      allow write: if isAdmin();
+      allow create: if isAdmin()
+        || (canEdit('team') && inMyBranch(get(/databases/$(database)/documents/deliveryExecutives/$(request.resource.data.deliveryExecId)).data));
+      allow delete: if isAdmin()
+        || (canEdit('team') && inMyBranch(get(/databases/$(database)/documents/deliveryExecutives/$(resource.data.deliveryExecId)).data));
+      allow update: if isAdmin();
     }
     match /mentorLogins/{uid} {
       allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
-      allow write: if isAdmin();
+      allow create: if isAdmin()
+        || (canEdit('team') && inMyBranch(get(/databases/$(database)/documents/mentors/$(request.resource.data.mentorId)).data));
+      allow delete: if isAdmin()
+        || (canEdit('team') && inMyBranch(get(/databases/$(database)/documents/mentors/$(resource.data.mentorId)).data));
+      allow update: if isAdmin();
+    }
+    // Mentor / delivery executive ID proof files ({collection}_{personId}).
+    match /idProofs/{docId} {
+      allow read: if isAdmin()
+        || (canView('team') && inMyBranch(get(/databases/$(database)/documents/$(resource.data.collection)/$(resource.data.personId)).data));
+      allow create, update: if isAdmin()
+        || (canEdit('team') && request.resource.data.collection in ['mentors', 'deliveryExecutives']
+            && inMyBranch(get(/databases/$(database)/documents/$(request.resource.data.collection)/$(request.resource.data.personId)).data));
+      allow delete: if isAdmin()
+        || (canEdit('team') && inMyBranch(get(/databases/$(database)/documents/$(resource.data.collection)/$(resource.data.personId)).data));
     }
     match /consultations/{docId} {
-      allow read: if isAdmin() || (isMentor() && resource.data.mentorId == myMentorId());
+      allow read: if isAdmin() || (isMentor() && resource.data.mentorId == myMentorId())
+        || (canView('subscribers') && inMyBranch(resource.data));
       allow create: if isMentor()
         && request.resource.data.mentorId == myMentorId()
         && get(/databases/$(database)/documents/subscribers/$(request.resource.data.subscriberId)).data.mentorId == myMentorId();
-      allow update: if isMentor()
+      allow update: if isAdmin() || (isMentor()
         && resource.data.mentorId == myMentorId()
         && request.resource.data.mentorId == resource.data.mentorId
-        && request.resource.data.subscriberId == resource.data.subscriberId;
+        && request.resource.data.subscriberId == resource.data.subscriberId);
       allow delete: if isAdmin();
     }
   }

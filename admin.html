@@ -18,13 +18,17 @@
 <div id="login-screen" class="admin-login">
   <div class="admin-login-card">
     <span class="brand-mark"><img src="assets/logo-icon.png" alt="Poshaná logo"></span>
-    <h1>Admin Access</h1>
-    <p>Enter your PIN to manage enquiries.</p>
+    <h1 id="login-title">Admin Access</h1>
+    <p id="login-intro">Enter your PIN to open the admin panel.</p>
     <form id="pin-form">
+      <div class="field" id="login-phone-field" hidden>
+        <input type="tel" id="login-phone" inputmode="numeric" placeholder="Phone number" autocomplete="tel">
+      </div>
       <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="6" id="pin-input" class="pin-input" placeholder="••••••" required>
       <button type="submit" class="btn btn-primary btn-block">Unlock</button>
     </form>
     <p id="login-error" class="admin-error"></p>
+    <button type="button" id="login-mode-toggle" class="btn-clear-filters">Branch staff? Sign in with your phone number</button>
   </div>
 </div>
 
@@ -33,9 +37,10 @@
   <aside class="admin-sidebar">
     <a href="index.html" class="brand">
       <span class="brand-mark"><img src="assets/logo-icon.png" alt="Poshaná logo"></span>
-      <span class="brand-text">Poshaná<small>Admin Panel</small></span>
+      <span class="brand-text">Poshaná<small id="panel-subtitle">Admin Panel</small></span>
     </a>
-    <label class="branch-switcher">
+    <p id="branch-user-badge" class="branch-user-badge" hidden></p>
+    <label class="branch-switcher" id="branch-switcher-label">
       <span>Branch</span>
       <select id="branch-switcher">
         <option value="all">All branches</option>
@@ -47,6 +52,7 @@
       <button class="admin-nav-item" data-tab="mentors">🧑‍⚕️ Mentors</button>
       <button class="admin-nav-item" data-tab="delivery">🛵 Delivery Executives</button>
       <button class="admin-nav-item" data-tab="reports">📦 Delivery Reports</button>
+      <button class="admin-nav-item" data-tab="revenue">💰 Revenue</button>
       <button class="admin-nav-item" data-tab="branches">🏢 Branches</button>
     </nav>
     <button id="logout-btn" class="admin-logout">Log out</button>
@@ -361,6 +367,82 @@
       </div>
     </section>
 
+    <section id="tab-revenue" hidden>
+      <div class="admin-topbar">
+        <div>
+          <h1>Revenue</h1>
+          <p class="form-note mt-0">Amounts paid, counted on each subscription's start date. Cancelled subscriptions are left out.</p>
+        </div>
+        <div class="admin-stats">
+          <div class="admin-stat"><strong id="rev-stat-total">₹0</strong><span>Revenue</span></div>
+          <div class="admin-stat"><strong id="rev-stat-count">0</strong><span>Subscriptions</span></div>
+          <div class="admin-stat"><strong id="rev-stat-avg">—</strong><span>Average</span></div>
+        </div>
+      </div>
+
+      <div class="admin-filters">
+        <select id="rev-period-type" aria-label="Revenue period">
+          <option value="all">All time</option>
+          <option value="day">Specific day</option>
+          <option value="month" selected>Specific month</option>
+          <option value="year">Specific year</option>
+          <option value="range">Custom range</option>
+        </select>
+        <input type="date" id="rev-day" aria-label="Day" hidden>
+        <input type="month" id="rev-month" aria-label="Month">
+        <input type="number" id="rev-year" placeholder="e.g. 2026" min="2020" max="2100" aria-label="Year" hidden>
+        <span id="rev-range-inputs" class="report-range" hidden>
+          <label class="report-range">From <input type="date" id="rev-from"></label>
+          <label class="report-range">To <input type="date" id="rev-to"></label>
+        </span>
+        <select id="rev-plan-filter" aria-label="Plan">
+          <option value="all">All Plans</option>
+          <option value="Essential">Essential</option>
+          <option value="Balanced">Balanced</option>
+          <option value="Complete Wellness">Complete Wellness</option>
+        </select>
+        <div class="admin-filter-spacer"></div>
+        <button type="button" id="rev-excel-btn" class="btn btn-outline">⬇ Download Excel</button>
+      </div>
+
+      <div class="revenue-grid">
+        <div class="admin-table-wrap">
+          <h3 class="revenue-heading" id="rev-breakdown-title">By day</h3>
+          <table class="admin-table revenue-table">
+            <thead><tr><th id="rev-breakdown-col">Day</th><th>Subscriptions</th><th>Revenue</th><th class="revenue-bar-col"></th></tr></thead>
+            <tbody id="rev-breakdown-tbody"></tbody>
+          </table>
+        </div>
+        <div class="revenue-side">
+          <div class="admin-table-wrap">
+            <h3 class="revenue-heading">By plan</h3>
+            <table class="admin-table revenue-table">
+              <thead><tr><th>Plan</th><th>Subscriptions</th><th>Revenue</th><th>Share</th></tr></thead>
+              <tbody id="rev-plan-tbody"></tbody>
+            </table>
+          </div>
+          <div class="admin-table-wrap" id="rev-branch-wrap">
+            <h3 class="revenue-heading">By branch</h3>
+            <table class="admin-table revenue-table">
+              <thead><tr><th>Branch</th><th>Subscriptions</th><th>Revenue</th><th>Share</th></tr></thead>
+              <tbody id="rev-branch-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-table-wrap">
+        <h3 class="revenue-heading">Subscriptions in this period</h3>
+        <table class="admin-table">
+          <thead>
+            <tr><th>Start date</th><th>Subscriber</th><th>Phone</th><th>Branch</th><th>Plan</th><th>Months</th><th>Status</th><th>Amount</th></tr>
+          </thead>
+          <tbody id="rev-subs-tbody"></tbody>
+        </table>
+        <p id="rev-empty-state" class="admin-empty" hidden>No paid subscriptions start in this period.</p>
+      </div>
+    </section>
+
     <section id="tab-branches" hidden>
       <div class="admin-topbar">
         <div>
@@ -445,6 +527,15 @@
       </div>
     </form>
 
+    <div id="branch-users-section" class="assigned-section" hidden>
+      <div class="consult-header">
+        <span class="drawer-section-label">Branch users (<span id="branch-users-count">0</span>)</span>
+        <button type="button" id="add-branch-user-btn" class="btn btn-outline btn-sm">+ Add user</button>
+      </div>
+      <p class="form-note mt-0">Staff who manage this branch. They sign in on this admin page with their phone number and PIN, and only see what you allow.</p>
+      <div id="branch-users-list"></div>
+    </div>
+
     <div id="branch-members" class="assigned-section" hidden>
       <span class="drawer-section-label">Subscribers (<span id="branch-sub-count">0</span>)</span>
       <div id="branch-sub-list"></div>
@@ -452,6 +543,67 @@
       <div id="branch-mentor-list"></div>
       <span class="drawer-section-label">Delivery Executives (<span id="branch-de-count">0</span>)</span>
       <div id="branch-de-list"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Branch user add/edit drawer -->
+<div id="bu-drawer" class="admin-drawer" hidden>
+  <div class="admin-drawer-backdrop" id="bu-drawer-backdrop"></div>
+  <div class="admin-drawer-panel">
+    <button class="admin-drawer-close" id="bu-drawer-close">&times;</button>
+    <h2 id="bu-drawer-title">Add Branch User</h2>
+    <p id="bu-branch-name" class="form-note mt-0"></p>
+
+    <form id="bu-form">
+      <div class="field">
+        <label for="bu-name">Full Name</label>
+        <input type="text" id="bu-name" required>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="bu-phone">Phone Number</label>
+          <input type="tel" id="bu-phone" required>
+        </div>
+        <div class="field">
+          <label for="bu-status">Status</label>
+          <select id="bu-status">
+            <option value="active" selected>Active</option>
+            <option value="inactive">Inactive (can't sign in)</option>
+          </select>
+        </div>
+      </div>
+
+      <span class="drawer-section-label">Access</span>
+      <table class="perm-table">
+        <tbody>
+          <tr><td>👥 Subscribers</td><td><select id="bu-perm-subscribers" class="perm-select"></select></td></tr>
+          <tr><td>🧑‍⚕️ Mentors &amp; 🛵 Delivery Executives</td><td><select id="bu-perm-team" class="perm-select"></select></td></tr>
+          <tr><td>📦 Delivery Reports</td><td><select id="bu-perm-reports" class="perm-select"></select></td></tr>
+          <tr><td>💰 Revenue</td><td><select id="bu-perm-revenue" class="perm-select"></select></td></tr>
+        </tbody>
+      </table>
+      <p class="form-note mt-0">Everything is limited to this branch. Enquiries and Branches stay admin-only.</p>
+
+      <div class="drawer-save-row">
+        <button type="submit" id="bu-save-btn" class="btn btn-primary">Save User</button>
+        <span id="bu-save-status" class="drawer-save-status"></span>
+      </div>
+    </form>
+
+    <div id="bu-login-section" class="assigned-section" hidden>
+      <span class="drawer-section-label">Login</span>
+      <p id="bu-login-info" class="form-note mt-0"></p>
+      <div id="bu-login-create">
+        <div class="field">
+          <label for="bu-login-pin">Set a 6-digit PIN</label>
+          <input type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" id="bu-login-pin" autocomplete="new-password" placeholder="••••••">
+        </div>
+        <div class="drawer-save-row">
+          <button type="button" id="bu-login-btn" class="btn btn-primary">Create Login</button>
+          <span id="bu-login-status" class="drawer-save-status"></span>
+        </div>
+      </div>
     </div>
   </div>
 </div>

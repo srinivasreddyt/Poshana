@@ -54,17 +54,40 @@ let selectedBranch = 'all';
 try { selectedBranch = localStorage.getItem('poshana-admin-branch') || 'all'; } catch (e) { /* storage unavailable */ }
 
 // ---------- Auth ----------
+// Two kinds of sign-in share this page: the admin (PIN only) and branch
+// users (phone + PIN, see loginKinds.bu), who only get their own branch and
+// the sections the admin granted them. Firestore rules enforce the same.
+let branchLoginMode = false;
+document.getElementById('login-mode-toggle').addEventListener('click', () => {
+  branchLoginMode = !branchLoginMode;
+  document.getElementById('login-phone-field').hidden = !branchLoginMode;
+  document.getElementById('login-phone').required = branchLoginMode;
+  document.getElementById('login-title').textContent = branchLoginMode ? 'Branch Login' : 'Admin Access';
+  document.getElementById('login-intro').textContent = branchLoginMode
+    ? 'Sign in with your phone number and PIN.'
+    : 'Enter your PIN to open the admin panel.';
+  document.getElementById('login-mode-toggle').textContent = branchLoginMode
+    ? 'Admin? Sign in with the admin PIN'
+    : 'Branch staff? Sign in with your phone number';
+  loginError.textContent = '';
+});
+
 pinForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const pin = pinInput.value.trim();
+  const phone = normalizePhone(document.getElementById('login-phone').value);
   loginError.textContent = '';
+  if (branchLoginMode && phone.length !== 10) {
+    loginError.textContent = 'Enter your 10-digit phone number.';
+    return;
+  }
   const submitBtn = pinForm.querySelector('button[type="submit"]');
   submitBtn.disabled = true;
   submitBtn.textContent = 'Checking…';
   try {
-    await signInWithEmailAndPassword(auth, ADMIN_EMAIL, pin);
+    await signInWithEmailAndPassword(auth, branchLoginMode ? loginKinds.bu.email(phone) : ADMIN_EMAIL, pin);
   } catch (err) {
-    loginError.textContent = 'Incorrect PIN. Please try again.';
+    loginError.textContent = branchLoginMode ? 'Incorrect phone number or PIN.' : 'Incorrect PIN. Please try again.';
     pinInput.value = '';
     pinInput.focus();
   } finally {
@@ -75,16 +98,54 @@ pinForm.addEventListener('submit', async (e) => {
 
 logoutBtn.addEventListener('click', () => signOut(auth));
 
-onAuthStateChanged(auth, (user) => {
+// Who is signed in: { admin: true } or, for a branch user,
+// { admin: false, id, name, branchId, branchName, permissions }.
+let role = null;
+const PERMISSION_SECTIONS = ['subscribers', 'team', 'reports', 'revenue'];
+
+// level: 'view' (view or edit granted) or 'edit'.
+function can(section, level = 'view') {
+  if (!role) return false;
+  if (role.admin) return true;
+  const granted = role.permissions?.[section] || 'none';
+  return level === 'edit' ? granted === 'edit' : granted === 'view' || granted === 'edit';
+}
+
+async function resolveRole(user) {
+  if (user.email === ADMIN_EMAIL) return { admin: true };
+  const login = await getDoc(doc(db, 'branchLogins', user.uid));
+  if (!login.exists()) throw new Error('This account is not set up for the admin panel.');
+  const id = login.data().branchUserId;
+  const snap = await getDoc(doc(db, 'branchUsers', id));
+  if (!snap.exists()) throw new Error('This branch user no longer exists.');
+  const data = snap.data();
+  if (data.status === 'inactive') throw new Error('Your account is inactive. Please contact the admin.');
+  return { admin: false, id, ...data };
+}
+
+onAuthStateChanged(auth, async (user) => {
   if (user) {
+    try {
+      role = await resolveRole(user);
+    } catch (err) {
+      await signOut(auth);
+      loginError.textContent = err.message;
+      return;
+    }
+    applyRole();
     loginScreen.hidden = true;
     adminApp.hidden = false;
-    startListening();
-    startListeningSubscribers();
-    startListeningDeliveryExecs();
-    startListeningMentors();
+    if (role.admin) startListening();
+    if (can('subscribers') || can('reports') || can('revenue')) startListeningSubscribers();
+    if (can('team') || can('subscribers') || can('reports')) {
+      startListeningDeliveryExecs();
+      startListeningMentors();
+    }
     startListeningBranches();
+    if (role.admin) startListeningBranchUsers();
   } else {
+    role = null;
+    stopListeningBranchUsers();
     adminApp.hidden = true;
     loginScreen.hidden = false;
     pinInput.value = '';
@@ -118,6 +179,55 @@ onAuthStateChanged(auth, (user) => {
   }
 });
 
+// Shapes the panel for the signed-in role: a branch user is pinned to their
+// branch (no switcher), only sees the tabs they were granted, and opens on
+// the first of them.
+const TAB_SECTIONS = {
+  enquiries: null, // admin only
+  subscribers: 'subscribers',
+  mentors: 'team',
+  delivery: 'team',
+  reports: 'reports',
+  revenue: 'revenue',
+  branches: null, // admin only
+};
+
+function applyRole() {
+  const isAdmin = role.admin;
+  document.getElementById('panel-subtitle').textContent = isAdmin ? 'Admin Panel' : 'Branch Panel';
+  document.getElementById('branch-switcher-label').hidden = !isAdmin;
+  const badge = document.getElementById('branch-user-badge');
+  badge.hidden = isAdmin;
+  if (isAdmin) {
+    try { selectedBranch = localStorage.getItem('poshana-admin-branch') || 'all'; } catch (e) { selectedBranch = 'all'; }
+  } else {
+    badge.textContent = `${role.name || 'Branch user'} · ${role.branchName || 'Branch'}`;
+    selectedBranch = role.branchId;
+  }
+
+  let firstTab = null;
+  document.querySelectorAll('.admin-nav-item').forEach((btn) => {
+    const section = TAB_SECTIONS[btn.dataset.tab];
+    const visible = isAdmin || (section !== null && can(section));
+    btn.hidden = !visible;
+    if (visible && !firstTab) firstTab = btn;
+  });
+
+  // Add buttons only for sections the user can edit.
+  document.getElementById('add-subscriber-btn').hidden = !can('subscribers', 'edit');
+  document.getElementById('add-mentor-btn').hidden = !can('team', 'edit');
+  document.getElementById('add-de-btn').hidden = !can('team', 'edit');
+  firstTab?.click();
+}
+
+// View-only drawers: every field disabled and the save / login / upload
+// controls hidden.
+function lockDrawerForm(formId, editable) {
+  const form = document.getElementById(formId);
+  form.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = !editable; });
+  form.querySelectorAll('button[type="submit"]').forEach((btn) => { btn.hidden = !editable; });
+}
+
 // ---------- Tabs ----------
 document.querySelectorAll('.admin-nav-item').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -129,6 +239,7 @@ document.querySelectorAll('.admin-nav-item').forEach((btn) => {
     document.getElementById('tab-delivery').hidden = tab !== 'delivery';
     document.getElementById('tab-branches').hidden = tab !== 'branches';
     document.getElementById('tab-reports').hidden = tab !== 'reports';
+    document.getElementById('tab-revenue').hidden = tab !== 'revenue';
     if (tab === 'reports') ensureReportListener();
   });
 });
@@ -323,6 +434,7 @@ function rerenderBranchScoped() {
   renderDeTable();
   renderBranchTable();
   renderReport();
+  renderRevenue();
 }
 
 function refreshAssigneeFilters() {
@@ -332,10 +444,11 @@ function refreshAssigneeFilters() {
 
 // New records default to the branch currently selected in the sidebar; with
 // "All branches" selected the admin must pick one (the select is required).
+// Branch users only get their own branch.
 function populateBranchSelect(selectId, currentId) {
   const select = document.getElementById(selectId);
   select.innerHTML = '<option value="">Select branch</option>';
-  allBranches.forEach((b) => {
+  allBranches.filter((b) => role?.admin || b.id === role?.branchId).forEach((b) => {
     const opt = document.createElement('option');
     opt.value = b.id;
     opt.textContent = branchLabel(b);
@@ -472,11 +585,26 @@ document.getElementById('save-drawer-btn').addEventListener('click', async () =>
 // ============================================
 // Subscribers
 // ============================================
+// The admin reads whole collections; a branch user may only query their
+// own branch (Firestore rules reject anything wider). Branch queries skip
+// orderBy, which would need a composite index, and sort here instead.
+function scopedQuery(collectionName, field, direction) {
+  if (role?.admin) return query(collection(db, collectionName), orderBy(field, direction));
+  return query(collection(db, collectionName), where('branchId', '==', role.branchId));
+}
+
+function sortedDocs(snapshot, field, direction) {
+  const value = (x) => (field === 'startDate' ? toDate(x[field])?.getTime() || 0 : (x[field] || '').toString().toLowerCase());
+  const docs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+  if (role?.admin) return docs;
+  return docs.sort((a, b) => (value(a) < value(b) ? -1 : value(a) > value(b) ? 1 : 0) * (direction === 'desc' ? -1 : 1));
+}
+
 function startListeningSubscribers() {
   const loadingState = document.getElementById('sub-loading-state');
-  const q = query(collection(db, 'subscribers'), orderBy('startDate', 'desc'));
+  const q = scopedQuery('subscribers', 'startDate', 'desc');
   unsubscribeSubSnapshot = onSnapshot(q, (snapshot) => {
-    allSubscribers = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    allSubscribers = sortedDocs(snapshot, 'startDate', 'desc');
     loadingState.hidden = true;
     renderSubStats();
     renderSubscribersTable();
@@ -484,6 +612,7 @@ function startListeningSubscribers() {
     renderMentorTable();
     renderBranchTable();
     renderReport();
+    renderRevenue();
     if (activeDeId && !deDrawer.hidden) renderAssignedList('de', 'deliveryExecId', activeDeId, closeDeDrawer);
     if (activeMentorId && !mentorDrawer.hidden) renderAssignedList('mentor', 'mentorId', activeMentorId, closeMentorDrawer);
   }, (err) => {
@@ -863,6 +992,7 @@ function openSubscriberDrawer(id) {
   document.getElementById('sub-save-status').textContent = '';
   updateComputedEndPreview();
   loadSubscriberConsultations(activeSubscriberId);
+  lockDrawerForm('subscriber-form', can('subscribers', 'edit'));
 
   subDrawer.hidden = false;
 }
@@ -877,7 +1007,10 @@ async function loadSubscriberConsultations(subId) {
   section.hidden = false;
   list.innerHTML = '<p class="assigned-empty">Loading…</p>';
   try {
-    const snap = await getDocs(query(collection(db, 'consultations'), where('subscriberId', '==', subId)));
+    // Branch users may only read consultations tagged with their branch.
+    const constraints = [where('subscriberId', '==', subId)];
+    if (!role.admin) constraints.push(where('branchId', '==', role.branchId));
+    const snap = await getDocs(query(collection(db, 'consultations'), ...constraints));
     if (activeSubscriberId !== subId) return;
     const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (toDate(b.date)?.getTime() || 0) - (toDate(a.date)?.getTime() || 0));
@@ -1006,9 +1139,9 @@ subForm.addEventListener('submit', async (e) => {
 // ============================================
 function startListeningDeliveryExecs() {
   const loadingState = document.getElementById('de-loading-state');
-  const q = query(collection(db, 'deliveryExecutives'), orderBy('name', 'asc'));
+  const q = scopedQuery('deliveryExecutives', 'name', 'asc');
   unsubscribeDeSnapshot = onSnapshot(q, (snapshot) => {
-    allDeliveryExecs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    allDeliveryExecs = sortedDocs(snapshot, 'name', 'asc');
     loadingState.hidden = true;
     renderDeStats();
     renderDeTable();
@@ -1138,6 +1271,7 @@ function openDeDrawer(id) {
   renderAssignedList('de', 'deliveryExecId', id, closeDeDrawer);
   renderLogin('de', de);
   renderIdProof('de', de);
+  lockDrawerForm('de-form', can('team', 'edit'));
 
   deDrawer.hidden = false;
 }
@@ -1243,9 +1377,9 @@ deForm.addEventListener('submit', async (e) => {
 // ============================================
 function startListeningMentors() {
   const loadingState = document.getElementById('mentor-loading-state');
-  const q = query(collection(db, 'mentors'), orderBy('name', 'asc'));
+  const q = scopedQuery('mentors', 'name', 'asc');
   unsubscribeMentorSnapshot = onSnapshot(q, (snapshot) => {
-    allMentors = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    allMentors = sortedDocs(snapshot, 'name', 'asc');
     loadingState.hidden = true;
     renderMentorStats();
     renderMentorTable();
@@ -1362,6 +1496,7 @@ function openMentorDrawer(id) {
   renderAssignedList('mentor', 'mentorId', id, closeMentorDrawer);
   renderMentorLogin(m);
   renderIdProof('mentor', m);
+  lockDrawerForm('mentor-form', can('team', 'edit'));
 
   mentorDrawer.hidden = false;
 }
@@ -1394,7 +1529,23 @@ const loginKinds = {
     idField: 'deliveryExecId',
     active: () => allDeliveryExecs.find((x) => x.id === activeDeId),
   },
+  // Branch users sign in on this page (Branch staff sign-in).
+  bu: {
+    who: 'branch user',
+    page: 'the admin page (Branch staff sign-in)',
+    email: (phone) => `b${normalizePhone(phone)}@poshana-branch.local`,
+    collection: 'branchUsers',
+    loginsCollection: 'branchLogins',
+    idField: 'branchUserId',
+    active: () => allBranchUsers.find((x) => x.id === activeBuId),
+  },
 };
+
+// Only the admin manages branch users; mentor / executive logins need edit
+// access to Mentors & Delivery Executives.
+function canManageLogin(prefix) {
+  return prefix === 'bu' ? !!role?.admin : can('team', 'edit');
+}
 
 function renderLogin(prefix, record) {
   const section = document.getElementById(`${prefix}-login-section`);
@@ -1423,6 +1574,7 @@ function renderLogin(prefix, record) {
     loginBtn.textContent = 'Create Login';
     createBox.hidden = false;
   }
+  if (!canManageLogin(prefix)) createBox.hidden = true;
 }
 
 function renderMentorLogin(m) {
@@ -1505,9 +1657,12 @@ function renderIdProof(prefix, record) {
   document.getElementById(`${prefix}-idproof-info`).textContent = proof
     ? `${proof.fileName} · uploaded ${formatShortDate(proof.uploadedAt)}`
     : 'No ID proof uploaded yet. Upload a photo or PDF of their Aadhaar, PAN, driving licence or similar.';
+  const editable = can('team', 'edit');
   document.getElementById(`${prefix}-idproof-view`).hidden = !proof;
-  document.getElementById(`${prefix}-idproof-remove`).hidden = !proof;
-  document.getElementById(`${prefix}-idproof-upload-label`).textContent = proof ? 'Replace' : 'Upload';
+  document.getElementById(`${prefix}-idproof-remove`).hidden = !proof || !editable;
+  const uploadLabel = document.getElementById(`${prefix}-idproof-upload-label`);
+  uploadLabel.textContent = proof ? 'Replace' : 'Upload';
+  uploadLabel.parentElement.hidden = !editable;
 }
 
 function readFileAsDataUrl(file) {
@@ -1539,7 +1694,8 @@ async function compressImage(file) {
   throw new Error('Image is too large even after compressing.');
 }
 
-Object.entries(loginKinds).forEach(([prefix, kind]) => {
+['mentor', 'de'].forEach((prefix) => {
+  const kind = loginKinds[prefix];
   const status = () => document.getElementById(`${prefix}-idproof-status`);
 
   document.getElementById(`${prefix}-idproof-file`).addEventListener('change', async (e) => {
@@ -1717,6 +1873,7 @@ function openBranchDrawer(id) {
   document.getElementById('branch-save-status').textContent = '';
 
   renderBranchMembers(id);
+  renderBranchUsers(id);
   branchDrawer.hidden = false;
 }
 
@@ -1799,9 +1956,11 @@ branchForm.addEventListener('submit', async (e) => {
       const previousName = branchLabel(allBranches.find((b) => b.id === activeBranchId) || {});
       await updateDoc(doc(db, 'branches', activeBranchId), data);
       if (previousName !== city) {
-        const renamed = [...allSubscribers, ...allMentors, ...allDeliveryExecs]
+        const renamed = [...allSubscribers, ...allMentors, ...allDeliveryExecs, ...allBranchUsers]
           .filter((r) => r.branchId === activeBranchId);
-        const collectionOf = (r) => (allSubscribers.includes(r) ? 'subscribers' : allMentors.includes(r) ? 'mentors' : 'deliveryExecutives');
+        const collectionOf = (r) => (allSubscribers.includes(r) ? 'subscribers'
+          : allMentors.includes(r) ? 'mentors'
+            : allDeliveryExecs.includes(r) ? 'deliveryExecutives' : 'branchUsers');
         await Promise.all(renamed.map((r) => updateDoc(doc(db, collectionOf(r), r.id), { branchName: city })));
       }
     } else {
@@ -1809,6 +1968,153 @@ branchForm.addEventListener('submit', async (e) => {
       activeBranchId = ref.id;
       document.getElementById('branch-drawer-title').textContent = `Edit ${city}`;
       renderBranchMembers(ref.id);
+      renderBranchUsers(ref.id);
+    }
+    saveStatus.textContent = 'Saved.';
+  } catch (err) {
+    saveStatus.textContent = 'Could not save: ' + err.message;
+  } finally {
+    saveBtn.disabled = false;
+  }
+});
+
+// ============================================
+// Branch users (admin only)
+// ============================================
+// Staff who manage one branch. branchUsers/{id} holds name, phone, status,
+// branchId / branchName and permissions: { subscribers, team, reports,
+// revenue } each 'none' | 'view' | 'edit'. Their phone + PIN login works like
+// mentors' (loginKinds.bu, branchLogins/{uid}). Firestore rules enforce the
+// branch and permissions.
+let allBranchUsers = [];
+let unsubscribeBranchUserSnapshot = null;
+let activeBuId = null;
+let buBranchId = null; // branch of the user being added / edited
+
+const PERMISSION_LABELS = { none: 'No access', view: 'View only', edit: 'View & edit' };
+
+function startListeningBranchUsers() {
+  unsubscribeBranchUserSnapshot = onSnapshot(collection(db, 'branchUsers'), (snapshot) => {
+    allBranchUsers = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    if (activeBranchId && !branchDrawer.hidden) renderBranchUsers(activeBranchId);
+    if (activeBuId && !buDrawer.hidden) renderLogin('bu', allBranchUsers.find((u) => u.id === activeBuId));
+  });
+}
+
+function stopListeningBranchUsers() {
+  if (unsubscribeBranchUserSnapshot) unsubscribeBranchUserSnapshot();
+  unsubscribeBranchUserSnapshot = null;
+  allBranchUsers = [];
+}
+
+function permissionSummary(permissions = {}) {
+  const names = { subscribers: 'Subscribers', team: 'Team', reports: 'Reports', revenue: 'Revenue' };
+  const granted = PERMISSION_SECTIONS
+    .filter((s) => (permissions[s] || 'none') !== 'none')
+    .map((s) => `${names[s]} (${permissions[s] === 'edit' ? 'edit' : 'view'})`);
+  return granted.length ? granted.join(', ') : 'No access yet';
+}
+
+function renderBranchUsers(branchId) {
+  const section = document.getElementById('branch-users-section');
+  section.hidden = !branchId;
+  if (!branchId) return;
+  const users = allBranchUsers.filter((u) => u.branchId === branchId);
+  document.getElementById('branch-users-count').textContent = users.length;
+  const list = document.getElementById('branch-users-list');
+  list.innerHTML = users.length ? '' : '<p class="assigned-empty">No users yet.</p>';
+  users.forEach((u) => {
+    const item = document.createElement('div');
+    item.className = 'assigned-item';
+    item.innerHTML = `
+      <div class="assigned-item-top">
+        <strong>${escapeHtml(u.name || 'Unnamed')}</strong>
+        <span class="badge ${u.status === 'inactive' ? 'badge-closed' : 'badge-new'}">${u.status === 'inactive' ? 'Inactive' : 'Active'}</span>
+      </div>
+      <div class="assigned-item-meta">${escapeHtml(u.phone || '—')} · ${u.loginUid ? 'Login set' : 'No login yet'}<br>${escapeHtml(permissionSummary(u.permissions))}</div>
+    `;
+    item.addEventListener('click', () => openBuDrawer(u.id, branchId));
+    list.appendChild(item);
+  });
+}
+
+const buDrawer = document.getElementById('bu-drawer');
+const buForm = document.getElementById('bu-form');
+
+document.querySelectorAll('.perm-select').forEach((select) => {
+  select.innerHTML = Object.entries(PERMISSION_LABELS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
+});
+
+function openBuDrawer(id, branchId) {
+  activeBuId = id || null;
+  const u = id ? allBranchUsers.find((x) => x.id === id) : null;
+  buBranchId = u?.branchId || branchId;
+  const branch = allBranches.find((b) => b.id === buBranchId);
+
+  document.getElementById('bu-drawer-title').textContent = u ? 'Edit Branch User' : 'Add Branch User';
+  document.getElementById('bu-branch-name').textContent = `Branch: ${branch ? branchLabel(branch) : '—'}`;
+  document.getElementById('bu-name').value = u?.name || '';
+  document.getElementById('bu-phone').value = u?.phone || '';
+  document.getElementById('bu-status').value = u?.status || 'active';
+  PERMISSION_SECTIONS.forEach((s) => {
+    document.getElementById(`bu-perm-${s}`).value = u?.permissions?.[s] || 'none';
+  });
+  document.getElementById('bu-save-status').textContent = '';
+  renderLogin('bu', u);
+  buDrawer.hidden = false;
+}
+
+function closeBuDrawer() {
+  buDrawer.hidden = true;
+  activeBuId = null;
+}
+
+document.getElementById('add-branch-user-btn').addEventListener('click', () => openBuDrawer(null, activeBranchId));
+document.getElementById('bu-drawer-close').addEventListener('click', closeBuDrawer);
+document.getElementById('bu-drawer-backdrop').addEventListener('click', closeBuDrawer);
+
+buForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const saveStatus = document.getElementById('bu-save-status');
+  const saveBtn = document.getElementById('bu-save-btn');
+  const name = document.getElementById('bu-name').value.trim();
+  const phone = document.getElementById('bu-phone').value.trim();
+  const branch = allBranches.find((b) => b.id === buBranchId);
+  if (!name || normalizePhone(phone).length !== 10) {
+    saveStatus.textContent = 'Name and a 10-digit phone number are required.';
+    return;
+  }
+  if (!branch) {
+    saveStatus.textContent = 'This branch no longer exists.';
+    return;
+  }
+  const duplicate = allBranchUsers.find((u) => u.id !== activeBuId && normalizePhone(u.phone) === normalizePhone(phone));
+  if (duplicate) {
+    saveStatus.textContent = `${duplicate.name} already uses this phone number.`;
+    return;
+  }
+
+  const data = {
+    name,
+    phone,
+    status: document.getElementById('bu-status').value,
+    branchId: branch.id,
+    branchName: branchLabel(branch),
+    permissions: Object.fromEntries(PERMISSION_SECTIONS.map((s) => [s, document.getElementById(`bu-perm-${s}`).value])),
+    updatedAt: serverTimestamp(),
+  };
+
+  saveBtn.disabled = true;
+  saveStatus.textContent = 'Saving…';
+  try {
+    if (activeBuId) {
+      await updateDoc(doc(db, 'branchUsers', activeBuId), data);
+    } else {
+      const ref = await addDoc(collection(db, 'branchUsers'), { ...data, createdAt: serverTimestamp() });
+      activeBuId = ref.id;
+      document.getElementById('bu-drawer-title').textContent = 'Edit Branch User';
+      renderLogin('bu', { id: ref.id, ...data });
     }
     saveStatus.textContent = 'Saved.';
   } catch (err) {
@@ -1854,90 +2160,98 @@ function formatMealTime(ts) {
   return d ? d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '';
 }
 
-// The period is picked like the other tabs' date filters (all time / day /
-// month / year), plus a custom from–to range; it resolves to [from, to].
+// ---------- Period picker ----------
+// Shared by the Delivery Reports and Revenue tabs: all time / specific day /
+// month / year (like the other tabs' date filters) or a custom from–to
+// range, built from the `${prefix}-period-type`, `-day`, `-month`, `-year`,
+// `-range-inputs`, `-from` and `-to` elements. range() resolves the choice
+// to ['YYYY-MM-DD', 'YYYY-MM-DD'] (or ['', ''] while incomplete).
+const PERIOD_EPOCH = '2020-01-01';
+const PERIOD_END = '2100-12-31';
+
+function createPeriodPicker(prefix, onChange) {
+  const el = (suffix) => document.getElementById(`${prefix}-${suffix}`);
+  const type = el('period-type');
+  const day = el('day');
+  const month = el('month');
+  const year = el('year');
+  const rangeInputs = el('range-inputs');
+  const from = el('from');
+  const to = el('to');
+
+  function range() {
+    switch (type.value) {
+      case 'all':
+        return [PERIOD_EPOCH, PERIOD_END];
+      case 'day':
+        return [day.value, day.value];
+      case 'month': {
+        if (!month.value) return ['', ''];
+        const [y, m] = month.value.split('-').map(Number);
+        return [toDateInputValue(new Date(y, m - 1, 1)), toDateInputValue(new Date(y, m, 0))];
+      }
+      case 'year': {
+        const y = Number(year.value);
+        return y >= 2000 && y <= 2100 ? [`${y}-01-01`, `${y}-12-31`] : ['', ''];
+      }
+      default:
+        return [from.value, to.value];
+    }
+  }
+
+  function label() {
+    const [start, end] = range();
+    if (type.value === 'all') return 'All time';
+    if (type.value === 'month' && start) return parseDateInput(start).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    if (type.value === 'year' && start) return start.slice(0, 4);
+    if (start && start === end) return formatShortDate(parseDateInput(start));
+    return start && end ? `${formatShortDate(parseDateInput(start))} – ${formatShortDate(parseDateInput(end))}` : '—';
+  }
+
+  // Shows the input for the chosen type, defaulting it to the current
+  // day / month / year.
+  function syncInputs() {
+    day.hidden = type.value !== 'day';
+    month.hidden = type.value !== 'month';
+    year.hidden = type.value !== 'year';
+    rangeInputs.hidden = type.value !== 'range';
+    const { y, m, d } = todayParts();
+    if (type.value === 'day' && !day.value) day.value = `${y}-${m}-${d}`;
+    if (type.value === 'month' && !month.value) month.value = `${y}-${m}`;
+    if (type.value === 'year' && !year.value) year.value = `${y}`;
+    if (type.value === 'range') {
+      if (!from.value) from.value = `${y}-${m}-01`;
+      if (!to.value) to.value = `${y}-${m}-${d}`;
+    }
+  }
+
+  type.addEventListener('change', () => {
+    syncInputs();
+    onChange();
+  });
+  [day, month, year, from, to].forEach((input) => input.addEventListener('input', onChange));
+  syncInputs();
+
+  return { range, label, type: () => type.value };
+}
+
 const reportState = { from: '', to: '', search: '', subscriberId: null, execFilter: 'all' };
 let reportDeliveries = []; // delivery docs in [from, to]
 let unsubscribeReportSnapshot = null;
 let reportListenedRange = '';
 let reportTabOpened = false; // deliveries are only loaded once the tab is used
 
-const reportPeriodType = document.getElementById('report-period-type');
-const reportDayInput = document.getElementById('report-day');
-const reportMonthInput = document.getElementById('report-month');
-const reportYearInput = document.getElementById('report-year');
-const reportRangeInputs = document.getElementById('report-range-inputs');
-const reportFromInput = document.getElementById('report-from');
-const reportToInput = document.getElementById('report-to');
-
 // "All time" spans every delivery that could have been recorded; due meals
 // are still only counted up to today.
-const REPORT_EPOCH = '2020-01-01';
-const REPORT_END = '2100-12-31';
-
-function resolveReportPeriod() {
-  const today = toDateInputValue(new Date());
-  switch (reportPeriodType.value) {
-    case 'all':
-      return [REPORT_EPOCH, REPORT_END];
-    case 'day':
-      return [reportDayInput.value, reportDayInput.value];
-    case 'month': {
-      if (!reportMonthInput.value) return ['', ''];
-      const [y, m] = reportMonthInput.value.split('-').map(Number);
-      return [toDateInputValue(new Date(y, m - 1, 1)), toDateInputValue(new Date(y, m, 0))];
-    }
-    case 'year': {
-      const y = Number(reportYearInput.value);
-      return y >= 2000 && y <= 2100 ? [`${y}-01-01`, `${y}-12-31`] : ['', ''];
-    }
-    default:
-      return [reportFromInput.value, reportToInput.value];
-  }
-}
-
-function reportPeriodLabel() {
-  const { from, to } = reportState;
-  const type = reportPeriodType.value;
-  if (type === 'all') return 'All time';
-  if (type === 'month' && from) return parseDateInput(from).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
-  if (type === 'year' && from) return from.slice(0, 4);
-  if (from && from === to) return formatShortDate(parseDateInput(from));
-  return from && to ? `${formatShortDate(parseDateInput(from))} – ${formatShortDate(parseDateInput(to))}` : '—';
-}
-
-function applyReportPeriod() {
-  [reportState.from, reportState.to] = resolveReportPeriod();
+const reportPeriod = createPeriodPicker('report', () => {
+  [reportState.from, reportState.to] = reportPeriod.range();
   if (reportTabOpened) ensureReportListener();
   renderReport();
-}
-
-// Shows the input for the chosen period type, defaulting it to the current
-// day / month / year (the same behaviour as the other date filters).
-function syncReportPeriodInputs() {
-  const type = reportPeriodType.value;
-  reportDayInput.hidden = type !== 'day';
-  reportMonthInput.hidden = type !== 'month';
-  reportYearInput.hidden = type !== 'year';
-  reportRangeInputs.hidden = type !== 'range';
-
-  const { y, m, d } = todayParts();
-  if (type === 'day' && !reportDayInput.value) reportDayInput.value = `${y}-${m}-${d}`;
-  if (type === 'month' && !reportMonthInput.value) reportMonthInput.value = `${y}-${m}`;
-  if (type === 'year' && !reportYearInput.value) reportYearInput.value = `${y}`;
-  if (type === 'range') {
-    if (!reportFromInput.value) reportFromInput.value = `${y}-${m}-01`;
-    if (!reportToInput.value) reportToInput.value = `${y}-${m}-${d}`;
-  }
-}
-
-reportPeriodType.addEventListener('change', () => {
-  syncReportPeriodInputs();
-  applyReportPeriod();
 });
-[reportDayInput, reportMonthInput, reportYearInput, reportFromInput, reportToInput].forEach((input) => {
-  input.addEventListener('input', applyReportPeriod);
-});
+
+function reportPeriodLabel() {
+  return reportPeriod.label();
+}
 // Typing narrows the report to matching names / phones and lists them;
 // picking one shows just that subscriber.
 createTypeahead({
@@ -1961,8 +2275,7 @@ document.getElementById('report-exec-filter').addEventListener('change', (e) => 
   renderReport();
 });
 
-syncReportPeriodInputs();
-[reportState.from, reportState.to] = resolveReportPeriod();
+[reportState.from, reportState.to] = reportPeriod.range();
 
 // Listens to the deliveries of the selected range; started the first time
 // the Reports tab is opened, and re-pointed when the range changes.
@@ -1981,9 +2294,13 @@ function ensureReportListener() {
   loading.hidden = false;
   loading.textContent = 'Loading deliveries…';
   unsubscribeReportSnapshot = onSnapshot(
-    query(collection(db, 'deliveries'), where('date', '>=', from), where('date', '<=', to)),
+    // A branch user may only query their branch; filtering its dates here
+    // avoids needing a composite (branchId + date) index.
+    role.admin
+      ? query(collection(db, 'deliveries'), where('date', '>=', from), where('date', '<=', to))
+      : query(collection(db, 'deliveries'), where('branchId', '==', role.branchId)),
     (snap) => {
-      reportDeliveries = snap.docs.map((d) => d.data());
+      reportDeliveries = snap.docs.map((d) => d.data()).filter((d) => d.date >= from && d.date <= to);
       loading.hidden = true;
       renderReport();
     },
@@ -2562,4 +2879,215 @@ document.getElementById('report-drawer-csv-btn').addEventListener('click', (e) =
   });
 
   await downloadWorkbook(workbook, reportFileName('poshana delivery report', sub.name || 'subscriber', reportPeriodLabel()));
+}));
+
+// ============================================
+// Revenue
+// ============================================
+// A subscription's full amount counts on its start date (cash collected).
+// Cancelled subscriptions are left out; the sidebar branch switcher and the
+// plan filter apply. The breakdown is by day, month or year depending on
+// the period picked.
+const revState = { plan: 'all' };
+const revPeriod = createPeriodPicker('rev', () => renderRevenue());
+document.getElementById('rev-plan-filter').addEventListener('change', (e) => {
+  revState.plan = e.target.value;
+  renderRevenue();
+});
+
+const PLANS = ['Essential', 'Balanced', 'Complete Wellness'];
+
+// [{ sub, date: 'YYYY-MM-DD', amount }] for paid subscriptions starting in
+// the selected period, oldest first.
+function revenueEntries() {
+  const [from, to] = revPeriod.range();
+  if (!from || !to || from > to) return [];
+  return allSubscribers
+    .filter((s) => inBranch(s)
+      && (s.status || 'active') !== 'cancelled'
+      && Number(s.amount) > 0
+      && (revState.plan === 'all' || s.plan === revState.plan))
+    .map((s) => ({ sub: s, date: toDateInputValue(s.startDate), amount: Number(s.amount) }))
+    .filter((e) => e.date && e.date >= from && e.date <= to)
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.sub.name || '').localeCompare(b.sub.name || ''));
+}
+
+// Days for a day / month / short range, months for a year or long range,
+// years for all time. A year always lists all 12 months.
+function revenueBreakdown(entries) {
+  const type = revPeriod.type();
+  const [from, to] = revPeriod.range();
+  const spanDays = from && to ? (parseDateInput(to) - parseDateInput(from)) / 86400000 : 0;
+  const unit = type === 'all' ? 'year' : type === 'year' || (type === 'range' && spanDays > 62) ? 'month' : 'day';
+  const keyOf = (d) => (unit === 'year' ? d.slice(0, 4) : unit === 'month' ? d.slice(0, 7) : d);
+
+  const buckets = new Map();
+  if (type === 'year' && from) {
+    for (let m = 1; m <= 12; m += 1) buckets.set(`${from.slice(0, 4)}-${String(m).padStart(2, '0')}`, { count: 0, amount: 0 });
+  }
+  entries.forEach((e) => {
+    const bucket = buckets.get(keyOf(e.date)) || { count: 0, amount: 0 };
+    bucket.count += 1;
+    bucket.amount += e.amount;
+    buckets.set(keyOf(e.date), bucket);
+  });
+
+  const label = (key) => {
+    if (unit === 'year') return key;
+    if (unit === 'month') return parseDateInput(`${key}-01`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    return parseDateInput(key).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+  };
+  const rows = Array.from(buckets, ([key, b]) => ({ key, label: label(key), ...b })).sort((a, b) => a.key.localeCompare(b.key));
+  return { unit, rows };
+}
+
+// [{ name, count, amount }] grouped by `keyFn`, biggest revenue first;
+// `names` lists groups to show even with nothing in them.
+function revenueGroups(entries, keyFn, names = []) {
+  const groups = new Map(names.map((n) => [n, { name: n, count: 0, amount: 0 }]));
+  entries.forEach((e) => {
+    const name = keyFn(e.sub) || '—';
+    const group = groups.get(name) || { name, count: 0, amount: 0 };
+    group.count += 1;
+    group.amount += e.amount;
+    groups.set(name, group);
+  });
+  return Array.from(groups.values()).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
+}
+
+function sharePercent(amount, total) {
+  return total ? Math.round((amount / total) * 100) + '%' : '—';
+}
+
+function renderGroupTable(tbodyId, groups, total) {
+  document.getElementById(tbodyId).innerHTML = groups.map((g) => `
+    <tr>
+      <td class="cell-name">${escapeHtml(g.name)}</td>
+      <td>${g.count}</td>
+      <td>${formatCurrency(g.amount)}</td>
+      <td>${sharePercent(g.amount, total)}</td>
+    </tr>`).join('') || '<tr><td colspan="4" class="assigned-empty">Nothing yet.</td></tr>';
+}
+
+function renderRevenue() {
+  const entries = revenueEntries();
+  const total = entries.reduce((n, e) => n + e.amount, 0);
+  document.getElementById('rev-stat-total').textContent = formatCurrency(total);
+  document.getElementById('rev-stat-count').textContent = entries.length;
+  document.getElementById('rev-stat-avg').textContent = entries.length ? formatCurrency(Math.round(total / entries.length)) : '—';
+
+  const { unit, rows } = revenueBreakdown(entries);
+  const unitName = { day: 'Day', month: 'Month', year: 'Year' }[unit];
+  document.getElementById('rev-breakdown-title').textContent = `By ${unitName.toLowerCase()}`;
+  document.getElementById('rev-breakdown-col').textContent = unitName;
+  const max = Math.max(0, ...rows.map((r) => r.amount));
+  document.getElementById('rev-breakdown-tbody').innerHTML = rows.map((r) => `
+    <tr>
+      <td>${escapeHtml(r.label)}</td>
+      <td>${r.count}</td>
+      <td><strong>${formatCurrency(r.amount)}</strong></td>
+      <td class="revenue-bar-col"><span class="revenue-bar" style="width:${max ? Math.round((r.amount / max) * 100) : 0}%"></span></td>
+    </tr>`).join('') || '<tr><td colspan="4" class="assigned-empty">No revenue in this period.</td></tr>';
+
+  renderGroupTable('rev-plan-tbody', revenueGroups(entries, (s) => s.plan, revState.plan === 'all' ? PLANS : [revState.plan]), total);
+  const showBranches = selectedBranch === 'all';
+  document.getElementById('rev-branch-wrap').hidden = !showBranches;
+  if (showBranches) renderGroupTable('rev-branch-tbody', revenueGroups(entries, (s) => s.branchName, allBranches.map(branchLabel)), total);
+
+  const tbody = document.getElementById('rev-subs-tbody');
+  tbody.innerHTML = '';
+  document.getElementById('rev-empty-state').hidden = entries.length > 0;
+  entries.forEach((e) => {
+    const status = e.sub.status || 'active';
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${formatShortDate(e.sub.startDate)}</td>
+      <td class="cell-name">${escapeHtml(e.sub.name || '—')}</td>
+      <td>${escapeHtml(e.sub.phone || '—')}</td>
+      <td>${escapeHtml(e.sub.branchName || '—')}</td>
+      <td>${escapeHtml(e.sub.plan || '—')}</td>
+      <td>${e.sub.durationMonths || '—'}</td>
+      <td><span class="badge ${subStatusBadgeClass[status] || 'badge-new'}">${subStatusLabel[status] || status}</span></td>
+      <td><strong>${formatCurrency(e.amount)}</strong></td>
+    `;
+    tr.addEventListener('click', () => openSubscriberDrawer(e.sub.id));
+    tbody.appendChild(tr);
+  });
+}
+
+document.getElementById('rev-excel-btn').addEventListener('click', (e) => withBusyButton(e.currentTarget, async () => {
+  const ExcelJS = await loadExcelJs();
+  const entries = revenueEntries();
+  const total = entries.reduce((n, x) => n + x.amount, 0);
+  const { unit, rows } = revenueBreakdown(entries);
+  const unitName = { day: 'Day', month: 'Month', year: 'Year' }[unit];
+  const branch = selectedBranch === 'all' ? 'All branches' : branchLabel(allBranches.find((b) => b.id === selectedBranch) || {});
+  const info = [
+    ['Period', revPeriod.label()],
+    ['Branch', branch],
+    ['Plan', revState.plan === 'all' ? 'All plans' : revState.plan],
+    ['Total revenue', formatCurrency(total)],
+    ['Subscriptions', entries.length],
+    ['Generated', generatedAt()],
+  ];
+  const groupColumns = (first) => [
+    { header: first, width: 22 },
+    { header: 'Subscriptions', width: 14, align: 'center' },
+    { header: 'Revenue (₹)', width: 16, align: 'right', numFmt: INR_FORMAT },
+    { header: 'Share', width: 10, align: 'center', numFmt: '0%' },
+  ];
+  const groupRows = (groups) => groups.map((g) => [g.name, g.count, g.amount, total ? g.amount / total : null]);
+  const groupTotals = [`TOTAL`, entries.length, total, total ? 1 : null];
+
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Poshaná';
+  addReportSheet(workbook, `By ${unitName.toLowerCase()}`, {
+    title: 'Poshaná — Revenue',
+    info,
+    columns: [
+      { header: unitName, width: 26 },
+      { header: 'Subscriptions', width: 14, align: 'center' },
+      { header: 'Revenue (₹)', width: 16, align: 'right', numFmt: INR_FORMAT },
+      { header: 'Share', width: 10, align: 'center', numFmt: '0%' },
+    ],
+    rows: rows.map((r) => [r.label, r.count, r.amount, total ? r.amount / total : null]),
+    totals: groupTotals,
+  });
+  addReportSheet(workbook, 'By plan', {
+    title: 'Poshaná — Revenue by plan',
+    info,
+    columns: groupColumns('Plan'),
+    rows: groupRows(revenueGroups(entries, (s) => s.plan, revState.plan === 'all' ? PLANS : [revState.plan])),
+    totals: groupTotals,
+  });
+  if (selectedBranch === 'all') {
+    addReportSheet(workbook, 'By branch', {
+      title: 'Poshaná — Revenue by branch',
+      info,
+      columns: groupColumns('Branch'),
+      rows: groupRows(revenueGroups(entries, (s) => s.branchName, allBranches.map(branchLabel))),
+      totals: groupTotals,
+    });
+  }
+  addReportSheet(workbook, 'Subscriptions', {
+    title: 'Poshaná — Revenue: subscriptions',
+    info,
+    columns: [
+      { header: 'Start date', width: 14, align: 'center', numFmt: 'dd mmm yyyy' },
+      { header: 'Subscriber', width: 22 },
+      { header: 'Phone', width: 14 },
+      { header: 'Branch', width: 14 },
+      { header: 'Plan', width: 18 },
+      { header: 'Months', width: 9, align: 'center' },
+      { header: 'Status', width: 11 },
+      { header: 'Amount (₹)', width: 14, align: 'right', numFmt: INR_FORMAT },
+    ],
+    rows: entries.map((x) => [
+      excelDate(x.date), x.sub.name, x.sub.phone, x.sub.branchName, x.sub.plan,
+      Number(x.sub.durationMonths) || null, subStatusLabel[x.sub.status] || x.sub.status, x.amount,
+    ]),
+    totals: ['TOTAL', `${entries.length} subscriptions`, '', '', '', null, '', total],
+  });
+
+  await downloadWorkbook(workbook, reportFileName('poshana revenue', revPeriod.label(), branch));
 }));

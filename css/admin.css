@@ -194,6 +194,54 @@
 
 .file-btn { cursor: pointer; }
 
+.branch-user-badge {
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+#login-mode-toggle { margin-top: 12px; }
+.perm-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }
+.perm-table td { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 0.92rem; }
+.perm-table td:last-child { text-align: right; }
+.perm-select {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  background: var(--paper);
+}
+
+.revenue-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 20px;
+  margin-bottom: 20px;
+}
+.revenue-side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.revenue-grid .admin-table-wrap, .revenue-side .admin-table-wrap { margin: 0; }
+.revenue-heading {
+  margin: 0;
+  padding: 14px 16px;
+  font-size: 1rem;
+  color: var(--green-900);
+}
+#tab-revenue > .admin-table-wrap .revenue-heading { padding-top: 14px; }
+.admin-table.revenue-table { min-width: 0; }
+.revenue-bar-col { width: 35%; }
+.revenue-bar {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--green-600);
+}
+@media (max-width: 520px) {
+  .revenue-grid { grid-template-columns: 1fr; }
+}
+
 .install-btn { margin-top: 12px; }
 .admin-sidebar .install-btn { margin-bottom: 8px; }
 .install-ios-hint { margin-top: 12px; text-align: center; }

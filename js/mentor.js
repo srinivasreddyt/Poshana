@@ -484,6 +484,8 @@ consultForm.addEventListener('submit', async (e) => {
         ...fields,
         subscriberId: client.id,
         subscriberName: client.name || '',
+        // Lets branch users with Subscribers access read it (see firestore.rules).
+        branchId: client.branchId || null,
         mentorId: mentor.id,
         mentorName: mentor.name || '',
         createdAt: serverTimestamp(),
