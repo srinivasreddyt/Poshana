@@ -345,6 +345,7 @@ function matchesDateFilter(enq) {
 
 function getFilteredEnquiries() {
   return allEnquiries.filter((enq) => {
+    if (!inBranch(enq)) return false;
     if (state.statusFilter === 'new' && enq.status === 'closed') return false;
     if (state.statusFilter === 'closed' && enq.status !== 'closed') return false;
     if (state.search) {
@@ -377,6 +378,7 @@ function renderTable() {
       <td>${formatDate(enq.createdAt)}</td>
       <td class="cell-name">${escapeHtml(enq.name || '—')}</td>
       <td>${escapeHtml(enq.phone || '—')}</td>
+      <td>${escapeHtml(enq.branchName || '—')}</td>
       <td>${escapeHtml(enq.plan || enq.goal || '—')}</td>
       <td>${escapeHtml(enq.source || '—')}</td>
       <td><span class="badge ${enq.status === 'closed' ? 'badge-closed' : 'badge-new'}">${enq.status === 'closed' ? 'Closed' : 'New'}</span></td>
@@ -424,6 +426,7 @@ document.getElementById('branch-switcher').addEventListener('change', (e) => {
 });
 
 function rerenderBranchScoped() {
+  if (role?.admin) renderTable();
   syncBranchFilters();
   refreshAssigneeFilters();
   renderSubStats();
@@ -508,6 +511,7 @@ function openDrawer(id) {
   document.getElementById('drawer-email').textContent = enq.email || '—';
   document.getElementById('drawer-plan').textContent = enq.plan || enq.goal || '—';
   document.getElementById('drawer-source').textContent = enq.source || '—';
+  document.getElementById('drawer-branch').textContent = enq.branchName || '—';
   document.getElementById('drawer-date').textContent = formatDate(enq.createdAt);
 
   const msg = enq.message || enq.notes || '';
