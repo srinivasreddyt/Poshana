@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My Poshaná</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#2f5233">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/app/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Jost:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="css/admin.css">
+<link rel="stylesheet" href="css/customer.css">
+</head>
+<body class="admin-body">
+
+<!-- Login screen -->
+<div id="login-screen" class="admin-login">
+  <div class="admin-login-card">
+    <span class="brand-mark"><img src="assets/logo-icon.png" alt="Poshaná logo"></span>
+    <h1>My Poshaná</h1>
+    <p>Sign in with your phone number and PIN to see your plan, meals and dietician.</p>
+    <form id="login-form">
+      <div class="field">
+        <input type="tel" id="login-phone" inputmode="numeric" placeholder="Phone number" autocomplete="tel" required>
+      </div>
+      <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" maxlength="6" id="login-pin" class="pin-input" placeholder="••••••" required>
+      <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+    </form>
+    <p id="login-error" class="admin-error"></p>
+    <p class="form-note">No login yet? Call us on <a href="tel:+917416242883">+91 7416242883</a> and we'll set it up.</p>
+  </div>
+</div>
+
+<!-- Customer app -->
+<div id="customer-app" class="cust-app" hidden>
+  <header class="cust-header">
+    <a href="index.html" class="cust-brand">
+      <span class="brand-mark"><img src="assets/logo-icon.png" alt="Poshaná logo"></span>
+      <span>Poshaná<small>My Poshaná</small></span>
+    </a>
+    <button id="logout-btn" class="cust-logout" type="button">Log out</button>
+  </header>
+
+  <main class="cust-main">
+    <p id="load-error" class="admin-error" hidden></p>
+
+    <!-- Plan -->
+    <section class="cust-hero">
+      <p class="cust-hello">Hi <span id="cust-name">there</span> 👋</p>
+      <div class="cust-hero-row">
+        <div>
+          <h1 id="cust-plan">—</h1>
+          <p id="cust-dates" class="cust-muted">—</p>
+        </div>
+        <span id="cust-status" class="badge badge-new">Active</span>
+      </div>
+      <div class="cust-progress" aria-hidden="true"><span id="cust-progress-bar"></span></div>
+      <p id="cust-progress-text" class="cust-muted">—</p>
+    </section>
+
+    <!-- Today -->
+    <section class="cust-card">
+      <div class="cust-card-head">
+        <h2>Today's meals</h2>
+        <span id="today-date" class="cust-muted"></span>
+      </div>
+      <div id="today-meals" class="meal-tiles"></div>
+    </section>
+
+    <!-- People -->
+    <div class="cust-grid">
+      <section class="cust-card person-card">
+        <h2>Your dietician</h2>
+        <div id="mentor-box"></div>
+      </section>
+      <section class="cust-card person-card">
+        <h2>Your delivery executive</h2>
+        <div id="exec-box"></div>
+      </section>
+    </div>
+
+    <!-- Meal history -->
+    <section class="cust-card">
+      <div class="cust-card-head">
+        <h2>Meals delivered</h2>
+        <div class="month-nav">
+          <button type="button" id="month-prev" aria-label="Previous month">‹</button>
+          <span id="month-label">—</span>
+          <button type="button" id="month-next" aria-label="Next month">›</button>
+        </div>
+      </div>
+      <div class="cust-stats">
+        <div><strong id="m-delivered">0</strong><span>Delivered</span></div>
+        <div><strong id="m-due">0</strong><span>Due so far</span></div>
+        <div><strong id="m-missed">0</strong><span>Missed</span></div>
+      </div>
+      <div id="month-days" class="day-list"></div>
+    </section>
+
+    <!-- Consultations -->
+    <section class="cust-card">
+      <h2>Your consultations</h2>
+      <div id="consult-list"></div>
+    </section>
+
+    <!-- Help -->
+    <section class="cust-card cust-help">
+      <h2>Need help?</h2>
+      <p id="help-text" class="cust-muted">Call your Poshaná branch and we'll sort it out.</p>
+      <a id="help-call" class="btn btn-outline" href="tel:+917416242883">📞 Call Poshaná</a>
+    </section>
+  </main>
+</div>
+
+<script type="module" src="js/customer.js"></script>
+</body>
+</html>

@@ -1,0 +1,160 @@
+/* ============================================
+   Customer portal (customer.html). Builds on the tokens in styles.css and
+   the login card / badges in admin.css.
+   ============================================ */
+.cust-app { min-height: 100vh; background: var(--cream); }
+
+.cust-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: var(--green-900);
+  color: #fff;
+}
+.cust-brand { display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; }
+.cust-brand small { display: block; font-family: var(--font-body); font-size: 0.7rem; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.8; }
+.cust-brand .brand-mark { width: 38px; height: 38px; }
+.cust-logout {
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: #fff;
+  font-family: var(--font-body);
+  cursor: pointer;
+}
+
+.cust-main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 20px 16px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cust-muted { display: block; color: var(--text-muted); font-size: 0.9rem; margin: 2px 0 0; }
+.cust-empty { margin: 0; color: var(--text-muted); font-size: 0.95rem; }
+.cust-label { display: block; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--green-700); }
+
+/* Plan */
+.cust-hero {
+  padding: 22px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--green-800), var(--green-600));
+  color: #fff;
+  box-shadow: var(--shadow);
+}
+.cust-hero .cust-muted { color: rgba(255, 255, 255, 0.85); }
+.cust-hello { margin: 0 0 6px; font-size: 1rem; color: rgba(255, 255, 255, 0.9); }
+.cust-hero h1 { margin: 0; font-family: var(--font-display); font-size: 1.7rem; color: #fff; }
+.cust-hero-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.cust-hero .badge { flex-shrink: 0; }
+.cust-progress { height: 8px; margin: 18px 0 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
+.cust-progress span { display: block; height: 100%; width: 0; border-radius: 4px; background: #fff; transition: width 0.4s ease; }
+
+/* Cards */
+.cust-card {
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.cust-card h2 { margin: 0 0 14px; font-family: var(--font-display); font-size: 1.15rem; color: var(--green-900); }
+.cust-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.cust-card-head h2 { margin: 0; }
+.cust-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+
+/* Today's meals */
+.meal-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.meal-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--cream);
+  text-align: center;
+}
+.meal-tile.is-done { border-color: var(--green-300); background: var(--green-100); }
+.meal-icon { font-size: 1.6rem; }
+.meal-state { font-size: 0.78rem; font-weight: 600; }
+.meal-state.done { color: var(--green-700); }
+.meal-state.pending { color: #b7791f; }
+.meal-state.upcoming { color: var(--text-muted); }
+.meal-state.missed { color: #b4432f; }
+
+/* People */
+.person { display: flex; align-items: center; gap: 12px; }
+.person strong { display: block; font-size: 1.05rem; color: var(--green-900); }
+.person-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--green-200);
+  color: var(--green-900);
+  font-weight: 700;
+}
+.person-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+
+/* Month */
+.month-nav { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--green-900); }
+.month-nav button {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--green-800);
+  font-size: 1.2rem;
+  cursor: pointer;
+}
+.cust-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+.cust-stats div { padding: 10px; border-radius: var(--radius-sm); background: var(--cream); text-align: center; }
+.cust-stats strong { display: block; font-family: var(--font-display); font-size: 1.4rem; color: var(--green-900); }
+.cust-stats span { font-size: 0.72rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+.day-list { display: flex; flex-direction: column; }
+.day-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.day-row:last-child { border-bottom: none; }
+.day-row.is-today .day-date { color: var(--green-700); font-weight: 700; }
+.day-date { font-size: 0.9rem; white-space: nowrap; }
+.day-pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.meal-pill { padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; }
+.meal-pill.done { background: var(--green-100); color: var(--green-800); }
+.meal-pill.missed { background: #f8e3df; color: #b4432f; }
+.meal-pill.pending { background: #fdf0d9; color: #9a6514; }
+.meal-pill.upcoming { background: var(--cream-dark); color: var(--text-muted); }
+
+/* Consultations */
+.consult { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.consult:last-child { border-bottom: none; }
+.consult-top { display: flex; justify-content: space-between; gap: 10px; }
+.consult p { margin: 8px 0 0; white-space: pre-line; }
+
+.cust-help .btn { margin-top: 12px; }
+
+@media (max-width: 480px) {
+  .cust-hero h1 { font-size: 1.4rem; }
+  .meal-tiles { gap: 6px; }
+  .meal-state { font-size: 0.72rem; }
+  .day-row { flex-direction: column; align-items: flex-start; }
+  .day-pills { justify-content: flex-start; }
+}
