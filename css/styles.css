@@ -181,6 +181,7 @@ p { margin: 0 0 1em; color: var(--text-muted); }
   letter-spacing: 0.2em;
   color: var(--green-700);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .nav-links {
@@ -219,11 +220,9 @@ p { margin: 0 0 1em; color: var(--text-muted); }
   white-space: nowrap;
 }
 
-/* With both header buttons, the phone number only fits on wide screens
-   (it stays in the mobile menu and the footer). */
-@media (max-width: 1320px) {
-  .nav-phone-text { display: none; }
-}
+/* With both header buttons there's no room for the phone number in the
+   1160px header; it stays in the mobile menu and the footer. */
+.nav-phone-text { display: none; }
 
 .nav-toggle {
   display: none;
