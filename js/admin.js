@@ -9,7 +9,7 @@
 // ============================================
 import { visitDetailsHtml, profileHtml, findProfileSource } from './consultation-format.js';
 import { createTypeahead } from './typeahead.js';
-import { loginEmail, loginVersionKey, currentLoginEmail } from './login-email.js';
+import { loginEmail, loginVersionKey, currentLoginEmail, rememberPin } from './login-email.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA6q2cN75_iHY9-hzyb6C6gObjrUBFOH94",
@@ -73,6 +73,8 @@ document.getElementById('login-mode-toggle').addEventListener('click', () => {
   loginError.textContent = '';
 });
 
+let pendingPin = null;
+
 pinForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const pin = pinInput.value.trim();
@@ -86,9 +88,12 @@ pinForm.addEventListener('submit', async (e) => {
   submitBtn.disabled = true;
   submitBtn.textContent = 'Checking…';
   try {
+    // A branch user's PIN is kept (admin-only copy) once they're signed in.
+    pendingPin = branchLoginMode ? { pin, phone } : null;
     const email = branchLoginMode ? await currentLoginEmail(db, { doc, getDoc }, 'bu', phone) : ADMIN_EMAIL;
     await signInWithEmailAndPassword(auth, email, pin);
   } catch (err) {
+    pendingPin = null;
     loginError.textContent = branchLoginMode ? 'Incorrect phone number or PIN.' : 'Incorrect PIN. Please try again.';
     pinInput.value = '';
     pinInput.focus();
@@ -134,6 +139,8 @@ onAuthStateChanged(auth, async (user) => {
       loginError.textContent = err.message;
       return;
     }
+    if (pendingPin && !role.admin) rememberPin(db, { doc, setDoc, serverTimestamp }, 'bu', role.id, pendingPin, user.uid);
+    pendingPin = null;
     applyRole();
     loginScreen.hidden = true;
     adminApp.hidden = false;

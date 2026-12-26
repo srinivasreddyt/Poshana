@@ -13,7 +13,7 @@
 // each other. There are no deliveries on Sundays.
 // ============================================
 import { createTypeahead } from './typeahead.js';
-import { currentLoginEmail } from './login-email.js';
+import { currentLoginEmail, rememberPin } from './login-email.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA6q2cN75_iHY9-hzyb6C6gObjrUBFOH94",
@@ -53,6 +53,9 @@ function normalizePhone(phone) {
 }
 
 // ---------- Auth ----------
+// The PIN just typed, so the admin's copy can be kept once signed in.
+let pendingPin = null;
+
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   loginError.textContent = '';
@@ -66,8 +69,10 @@ loginForm.addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = 'Signing in…';
   try {
+    pendingPin = { pin, phone };
     await signInWithEmailAndPassword(auth, await currentLoginEmail(db, { doc, getDoc }, 'de', phone), pin);
   } catch (err) {
+    pendingPin = null;
     loginError.textContent = 'Incorrect phone number or PIN.';
     document.getElementById('login-pin').value = '';
   } finally {
@@ -107,6 +112,8 @@ onAuthStateChanged(auth, async (user) => {
     return;
   }
 
+  if (pendingPin) rememberPin(db, { doc, setDoc, serverTimestamp }, 'de', exec.id, pendingPin, user.uid);
+  pendingPin = null;
   document.getElementById('de-greeting').textContent = `Hi ${exec.name || 'there'}${exec.branchName ? ` — ${exec.branchName} branch` : ''}.`;
   loginScreen.hidden = true;
   deliveryApp.hidden = false;
