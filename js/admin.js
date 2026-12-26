@@ -177,6 +177,7 @@ onAuthStateChanged(auth, async (user) => {
     }
     allBranches = [];
     stopReportListener();
+    stopUpcomingSkipsListener();
     reportTabOpened = false;
   }
 });
@@ -2376,6 +2377,7 @@ document.getElementById('report-exec-filter').addEventListener('change', (e) => 
 // the Reports tab is opened, and re-pointed when the range changes.
 function ensureReportListener() {
   reportTabOpened = true;
+  startUpcomingSkipsListener();
   const { from, to } = reportState;
   const key = `${from}|${to}`;
   if (unsubscribeReportSnapshot && reportListenedRange === key) return;
@@ -2422,6 +2424,91 @@ function stopReportListener() {
   reportListenedRange = '';
   reportDeliveries = [];
   reportSkips = [];
+}
+
+// ---------- Meal cancellations (today and tomorrow) ----------
+// Live list of meals customers cancelled for today and tomorrow, with how
+// many of each meal are left to prepare. Independent of the report period;
+// started with the Reports tab and stopped on logout.
+let upcomingSkips = []; // mealSkips docs dated today or later
+let unsubscribeUpcomingSkips = null;
+
+function startUpcomingSkipsListener() {
+  if (unsubscribeUpcomingSkips) return;
+  const today = toDateInputValue(new Date());
+  unsubscribeUpcomingSkips = onSnapshot(
+    // Branch users may only query their branch; dates are filtered here.
+    role.admin
+      ? query(collection(db, 'mealSkips'), where('date', '>=', today))
+      : query(collection(db, 'mealSkips'), where('branchId', '==', role.branchId)),
+    (snap) => {
+      const from = toDateInputValue(new Date());
+      upcomingSkips = snap.docs.map((d) => d.data()).filter((d) => d.date >= from);
+      renderCancellations();
+    },
+    (err) => {
+      document.getElementById('cancel-day-today').textContent = 'Could not load cancellations: ' + err.message;
+    },
+  );
+}
+
+function stopUpcomingSkipsListener() {
+  if (unsubscribeUpcomingSkips) unsubscribeUpcomingSkips();
+  unsubscribeUpcomingSkips = null;
+  upcomingSkips = [];
+}
+
+// Subscribers due meals on a date: active, inside their subscription, not
+// a Sunday, in the sidebar's branch.
+function subscribersDueOn(date) {
+  if (isSundayValue(date)) return [];
+  return allSubscribers.filter((s) => {
+    const start = toDate(s.startDate);
+    if (!start || !inBranch(s) || (s.status || 'active') !== 'active') return false;
+    const end = toDate(s.endDate) || start;
+    return toDateInputValue(start) <= date && date <= toDateInputValue(end);
+  });
+}
+
+function renderCancellationDay(boxId, label, date) {
+  const box = document.getElementById(boxId);
+  const heading = `<h3>${label} <span>${parseDateInput(date).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</span></h3>`;
+  if (isSundayValue(date)) {
+    box.innerHTML = `${heading}<p class="cancel-empty">Sunday — no deliveries.</p>`;
+    return;
+  }
+  const due = subscribersDueOn(date);
+  const dueIds = new Set(due.map((s) => s.id));
+  const skips = upcomingSkips.filter((k) => k.date === date && dueIds.has(k.subscriberId) && MEALS.some(([meal]) => k[meal]));
+  const counts = MEALS.map(([meal, mealLabel]) => {
+    const cancelled = skips.filter((k) => k[meal]).length;
+    const plural = { Breakfast: 'Breakfasts', Lunch: 'Lunches', Dinner: 'Dinners' }[mealLabel];
+    return `<div><strong>${due.length - cancelled}</strong><span>${plural} to make</span>${cancelled ? `<small>${cancelled} cancelled</small>` : ''}</div>`;
+  }).join('');
+  const rows = skips
+    .map((k) => ({ k, sub: due.find((s) => s.id === k.subscriberId) }))
+    .sort((a, b) => (a.sub.name || '').localeCompare(b.sub.name || ''))
+    .map(({ k, sub }) => {
+      const meals = MEALS.filter(([meal]) => k[meal]).map(([, mealLabel]) => mealLabel);
+      const when = toDate(k.updatedAt);
+      return `
+        <li>
+          <button type="button" class="cancel-sub" data-sub="${escapeHtml(sub.id)}">${escapeHtml(sub.name || 'Unnamed')}</button>
+          <span class="cancel-meals">${meals.length === MEALS.length ? 'All meals' : meals.join(', ')}</span>
+          <span class="cancel-meta">${escapeHtml(selectedBranch === 'all' ? sub.branchName || '' : '')}${when ? ` · ${when.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</span>
+        </li>`;
+    }).join('');
+  box.innerHTML = `${heading}
+    <div class="cancel-counts">${counts}</div>
+    ${rows ? `<ul class="cancel-list">${rows}</ul>` : `<p class="cancel-empty">No cancellations${due.length ? '' : ' — no meals due'}.</p>`}`;
+  box.querySelectorAll('.cancel-sub').forEach((btn) => btn.addEventListener('click', () => openSubscriberDrawer(btn.dataset.sub)));
+}
+
+function renderCancellations() {
+  if (!unsubscribeUpcomingSkips) return;
+  const today = toDateInputValue(new Date());
+  renderCancellationDay('cancel-day-today', 'Today', today);
+  renderCancellationDay('cancel-day-tomorrow', 'Tomorrow', addDays(today, 1));
 }
 
 function populateReportExecFilter() {
@@ -2517,6 +2604,7 @@ function deliveryRate({ expected, missed, pending }) {
 
 function renderReport() {
   populateReportExecFilter();
+  renderCancellations();
   const rows = getReportRows();
   const total = (key) => rows.reduce((n, r) => n + r[key], 0);
   const totals = { expected: total('expected'), missed: total('missed'), pending: total('pending') };

@@ -194,6 +194,31 @@
 
 .file-btn { cursor: pointer; }
 
+/* Delivery Reports: today / tomorrow meal cancellations */
+.cancel-panel {
+  margin-bottom: 20px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+}
+.cancel-panel-title { margin: 0 0 4px; font-family: var(--font-display); font-size: 1.15rem; color: var(--green-900); }
+.cancel-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 12px; }
+.cancel-day { padding: 14px; border-radius: var(--radius-sm); background: var(--cream); }
+.cancel-day h3 { margin: 0 0 10px; font-size: 1rem; color: var(--green-900); }
+.cancel-day h3 span { font-weight: 500; color: var(--text-muted); font-size: 0.88rem; }
+.cancel-counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+.cancel-counts div { padding: 8px; border-radius: var(--radius-sm); background: var(--paper); text-align: center; }
+.cancel-counts strong { display: block; font-family: var(--font-display); font-size: 1.3rem; color: var(--green-900); }
+.cancel-counts span { display: block; font-size: 0.7rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
+.cancel-counts small { display: block; margin-top: 2px; font-size: 0.75rem; font-weight: 600; color: #b4432f; }
+.cancel-list { list-style: none; margin: 0; padding: 0; }
+.cancel-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 0.9rem; }
+.cancel-sub { padding: 0; border: none; background: none; font: inherit; font-weight: 600; color: var(--green-800); cursor: pointer; text-decoration: underline; }
+.cancel-meals { color: #b4432f; font-weight: 600; }
+.cancel-meta { color: var(--text-muted); font-size: 0.8rem; }
+.cancel-empty { margin: 0; color: var(--text-muted); font-size: 0.9rem; }
+
 .branch-user-badge {
   margin: 0 0 16px;
   padding: 8px 12px;
