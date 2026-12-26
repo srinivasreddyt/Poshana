@@ -176,20 +176,10 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin() || canEdit('team') || canEdit('subscribers');
     }
-    // Copies of current PINs so the admin can look them up ({kind}_{recordId}).
-    // Only the admin reads them; the admin writes them when setting a PIN,
-    // and each person writes their own when they sign in (for PINs set
-    // before copies were kept).
+    // PIN copies from when the admin could view PINs; no longer written.
+    // Kept admin-only so leftover copies can be cleaned up.
     match /loginPins/{docId} {
-      allow read, delete: if isAdmin();
-      allow create, update: if isAdmin()
-        || (request.auth != null
-            && request.resource.data.loginUid == request.auth.uid
-            && request.resource.data.keys().hasOnly(['pin', 'phone', 'loginUid', 'updatedAt'])
-            && ((isMentor() && docId == 'mentor_' + myMentorId())
-              || (isDeliveryExec() && docId == 'de_' + myDeId())
-              || (isCustomer() && docId == 'cust_' + mySubscriberId())
-              || (isBranchUser() && docId == 'bu_' + myBranchUserId())));
+      allow read, write: if isAdmin();
     }
     // Branch users with team edit access can set up logins for their
     // branch's mentors / executives.

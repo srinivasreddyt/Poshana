@@ -34,20 +34,6 @@ export async function loginVersionKey(kind, phone) {
   return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// After someone signs in with phone + PIN, keeps an admin-only copy of the
-// PIN they typed (loginPins/{kind}_{recordId}) so the admin panel can show
-// it, including PINs set before copies were kept. `fs` is { doc, setDoc,
-// serverTimestamp }. Never fails the sign-in.
-export async function rememberPin(db, fs, kind, recordId, { pin, phone }, uid) {
-  try {
-    await fs.setDoc(fs.doc(db, 'loginPins', `${kind}_${recordId}`), {
-      pin, phone: normalizePhone(phone), loginUid: uid, updatedAt: fs.serverTimestamp(),
-    });
-  } catch (err) {
-    /* the copy is a convenience for the admin */
-  }
-}
-
 // The email to sign in with now. `fs` is { doc, getDoc } from the Firestore
 // SDK; falls back to version 1 if the lookup fails.
 export async function currentLoginEmail(db, fs, kind, phone) {

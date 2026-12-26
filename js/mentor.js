@@ -8,7 +8,7 @@
 // must filter on mentorId to be allowed.
 // ============================================
 import { visitDetailsHtml, profileHtml, findProfileSource, computeBmi } from './consultation-format.js';
-import { currentLoginEmail, rememberPin } from './login-email.js';
+import { currentLoginEmail } from './login-email.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA6q2cN75_iHY9-hzyb6C6gObjrUBFOH94",
@@ -24,7 +24,7 @@ const {
   getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged,
 } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js');
 const {
-  getFirestore, collection, query, where, onSnapshot, doc, getDoc, setDoc, addDoc, updateDoc, serverTimestamp,
+  getFirestore, collection, query, where, onSnapshot, doc, getDoc, addDoc, updateDoc, serverTimestamp,
 } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
 
 const app = initializeApp(firebaseConfig);
@@ -46,9 +46,6 @@ function normalizePhone(phone) {
 }
 
 // ---------- Auth ----------
-// The PIN just typed, so the admin's copy can be kept once signed in.
-let pendingPin = null;
-
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   loginError.textContent = '';
@@ -62,10 +59,8 @@ loginForm.addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = 'Signing in…';
   try {
-    pendingPin = { pin, phone };
     await signInWithEmailAndPassword(auth, await currentLoginEmail(db, { doc, getDoc }, 'mentor', phone), pin);
   } catch (err) {
-    pendingPin = null;
     loginError.textContent = 'Incorrect phone number or PIN.';
     document.getElementById('login-pin').value = '';
   } finally {
@@ -105,8 +100,6 @@ onAuthStateChanged(auth, async (user) => {
     return;
   }
 
-  if (pendingPin) rememberPin(db, { doc, setDoc, serverTimestamp }, 'mentor', mentor.id, pendingPin, user.uid);
-  pendingPin = null;
   document.getElementById('mentor-greeting').textContent = `Hi ${mentor.name || 'there'} — here are the clients assigned to you.`;
   loginScreen.hidden = true;
   mentorApp.hidden = false;
