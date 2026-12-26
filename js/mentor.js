@@ -3,11 +3,12 @@
 //
 // Mentors sign in with phone + PIN, which maps to a Firebase Auth
 // email/password account created by the admin (see loginKinds in
-// js/admin.js). Firestore rules only return the subscribers and
+// js/admin.js and js/login-email.js). Firestore rules only return the subscribers and
 // consultations belonging to the signed-in mentor, so every query here
 // must filter on mentorId to be allowed.
 // ============================================
 import { visitDetailsHtml, profileHtml, findProfileSource, computeBmi } from './consultation-format.js';
+import { currentLoginEmail } from './login-email.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA6q2cN75_iHY9-hzyb6C6gObjrUBFOH94",
@@ -44,10 +45,6 @@ function normalizePhone(phone) {
   return String(phone || '').replace(/\D/g, '').slice(-10);
 }
 
-function mentorLoginEmail(phone) {
-  return `m${normalizePhone(phone)}@poshana-mentor.local`;
-}
-
 // ---------- Auth ----------
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -62,7 +59,7 @@ loginForm.addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = 'Signing in…';
   try {
-    await signInWithEmailAndPassword(auth, mentorLoginEmail(phone), pin);
+    await signInWithEmailAndPassword(auth, await currentLoginEmail(db, { doc, getDoc }, 'mentor', phone), pin);
   } catch (err) {
     loginError.textContent = 'Incorrect phone number or PIN.';
     document.getElementById('login-pin').value = '';

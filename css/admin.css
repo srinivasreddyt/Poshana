@@ -194,6 +194,9 @@
 
 .file-btn { cursor: pointer; }
 
+.pin-view { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; font-size: 0.92rem; }
+.pin-view .pin-value { letter-spacing: 0.15em; color: var(--green-900); }
+
 .branch-user-badge {
   margin: 0 0 16px;
   padding: 8px 12px;

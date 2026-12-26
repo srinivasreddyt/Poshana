@@ -13,6 +13,7 @@
 // each other. There are no deliveries on Sundays.
 // ============================================
 import { createTypeahead } from './typeahead.js';
+import { currentLoginEmail } from './login-email.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA6q2cN75_iHY9-hzyb6C6gObjrUBFOH94",
@@ -51,10 +52,6 @@ function normalizePhone(phone) {
   return String(phone || '').replace(/\D/g, '').slice(-10);
 }
 
-function loginEmail(phone) {
-  return `d${normalizePhone(phone)}@poshana-delivery.local`;
-}
-
 // ---------- Auth ----------
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -69,7 +66,7 @@ loginForm.addEventListener('submit', async (e) => {
   btn.disabled = true;
   btn.textContent = 'Signing in…';
   try {
-    await signInWithEmailAndPassword(auth, loginEmail(phone), pin);
+    await signInWithEmailAndPassword(auth, await currentLoginEmail(db, { doc, getDoc }, 'de', phone), pin);
   } catch (err) {
     loginError.textContent = 'Incorrect phone number or PIN.';
     document.getElementById('login-pin').value = '';

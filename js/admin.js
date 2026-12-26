@@ -9,6 +9,7 @@
 // ============================================
 import { visitDetailsHtml, profileHtml, findProfileSource } from './consultation-format.js';
 import { createTypeahead } from './typeahead.js';
+import { loginEmail, loginVersionKey, currentLoginEmail } from './login-email.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyA6q2cN75_iHY9-hzyb6C6gObjrUBFOH94",
@@ -85,7 +86,8 @@ pinForm.addEventListener('submit', async (e) => {
   submitBtn.disabled = true;
   submitBtn.textContent = 'Checking…';
   try {
-    await signInWithEmailAndPassword(auth, branchLoginMode ? loginKinds.bu.email(phone) : ADMIN_EMAIL, pin);
+    const email = branchLoginMode ? await currentLoginEmail(db, { doc, getDoc }, 'bu', phone) : ADMIN_EMAIL;
+    await signInWithEmailAndPassword(auth, email, pin);
   } catch (err) {
     loginError.textContent = branchLoginMode ? 'Incorrect phone number or PIN.' : 'Incorrect PIN. Please try again.';
     pinInput.value = '';
@@ -1553,20 +1555,23 @@ function openMentorDrawer(id) {
   mentorDrawer.hidden = false;
 }
 
-// ---------- Mentor & delivery executive logins ----------
-// Mentors sign in on mentor.html and delivery executives on delivery.html,
-// both with phone + PIN. Under the hood that is a Firebase Auth
-// email/password account whose email is derived from the phone number (must
-// match loginEmail in js/mentor.js / js/delivery.js).
+// ---------- Phone + PIN logins ----------
+// Mentors sign in on mentor.html, delivery executives on delivery.html,
+// customers on customer.html and branch users on this page, all with phone +
+// PIN: a Firebase Auth email / password account whose email comes from the
+// phone number (js/login-email.js). The admin can see the PIN (a copy kept
+// in the admin-only loginPins/{prefix}_{recordId}) and set a new one, which
+// creates a fresh account under the next email version and retires the old
+// one, since Firebase won't let anyone else change an account's password.
 function normalizePhone(phone) {
   return String(phone || '').replace(/\D/g, '').slice(-10);
 }
 
+// Keys match the login kinds in js/login-email.js.
 const loginKinds = {
   mentor: {
     who: 'mentor',
     page: 'mentor.html',
-    email: (phone) => `m${normalizePhone(phone)}@poshana-mentor.local`,
     collection: 'mentors',
     loginsCollection: 'mentorLogins',
     idField: 'mentorId',
@@ -1575,7 +1580,6 @@ const loginKinds = {
   de: {
     who: 'executive',
     page: 'delivery.html',
-    email: (phone) => `d${normalizePhone(phone)}@poshana-delivery.local`,
     collection: 'deliveryExecutives',
     loginsCollection: 'deliveryLogins',
     idField: 'deliveryExecId',
@@ -1587,7 +1591,6 @@ const loginKinds = {
   cust: {
     who: 'customer',
     page: 'customer.html',
-    email: (phone) => `c${normalizePhone(phone)}@poshana-customer.local`,
     collection: 'subscribers',
     loginsCollection: 'customerLogins',
     idField: 'subscriberId',
@@ -1597,7 +1600,6 @@ const loginKinds = {
   bu: {
     who: 'branch user',
     page: 'the admin page (Branch staff sign-in)',
-    email: (phone) => `b${normalizePhone(phone)}@poshana-branch.local`,
     collection: 'branchUsers',
     loginsCollection: 'branchLogins',
     idField: 'branchUserId',
@@ -1613,6 +1615,48 @@ function canManageLogin(prefix) {
   return can('team', 'edit');
 }
 
+const pinDocId = (prefix, record) => `${prefix}_${record.id}`;
+
+// The "Current PIN ••••••  Show" line under an active login (admin only),
+// created next to the login info the first time it's needed.
+function pinViewFor(prefix) {
+  const id = `${prefix}-login-pinview`;
+  let view = document.getElementById(id);
+  if (!view) {
+    view = document.createElement('p');
+    view.id = id;
+    view.className = 'pin-view';
+    view.innerHTML = '<span>Current PIN: <strong class="pin-value">••••••</strong></span> <button type="button" class="btn-clear-filters pin-toggle">Show</button>';
+    document.getElementById(`${prefix}-login-info`).after(view);
+    view.querySelector('.pin-toggle').addEventListener('click', () => togglePin(prefix));
+  }
+  return view;
+}
+
+async function togglePin(prefix) {
+  const view = pinViewFor(prefix);
+  const value = view.querySelector('.pin-value');
+  const btn = view.querySelector('.pin-toggle');
+  if (btn.textContent === 'Hide') {
+    value.textContent = '••••••';
+    btn.textContent = 'Show';
+    return;
+  }
+  const record = loginKinds[prefix].active();
+  if (!record) return;
+  btn.disabled = true;
+  try {
+    const snap = await getDoc(doc(db, 'loginPins', pinDocId(prefix, record)));
+    const pin = snap.exists() && snap.data().loginUid === record.loginUid ? snap.data().pin : null;
+    value.textContent = pin || 'Not recorded — set a new PIN below to see it here';
+    btn.textContent = pin ? 'Hide' : 'Show';
+  } catch (err) {
+    value.textContent = 'Could not load: ' + err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function renderLogin(prefix, record) {
   const section = document.getElementById(`${prefix}-login-section`);
   const info = document.getElementById(`${prefix}-login-info`);
@@ -1620,6 +1664,9 @@ function renderLogin(prefix, record) {
   const { who, page } = loginKinds[prefix];
   document.getElementById(`${prefix}-login-pin`).value = '';
   document.getElementById(`${prefix}-login-status`).textContent = '';
+  const pinView = pinViewFor(prefix);
+  pinView.querySelector('.pin-value').textContent = '••••••';
+  pinView.querySelector('.pin-toggle').textContent = 'Show';
 
   if (!record) {
     section.hidden = true;
@@ -1628,19 +1675,23 @@ function renderLogin(prefix, record) {
   section.hidden = false;
 
   const loginBtn = document.getElementById(`${prefix}-login-btn`);
-  if (record.loginUid && normalizePhone(record.phone) !== record.loginPhone) {
+  const pinLabel = createBox.querySelector(`label[for="${prefix}-login-pin"]`);
+  const active = !!record.loginUid;
+  pinView.hidden = !active || !role?.admin;
+  if (active && normalizePhone(record.phone) !== record.loginPhone) {
     info.textContent = `The login still uses the old phone ${record.loginPhone}. Set a new PIN to move it to ${normalizePhone(record.phone)} — the old number will stop working.`;
     loginBtn.textContent = 'Move Login';
-    createBox.hidden = false;
-  } else if (record.loginUid) {
+    pinLabel.textContent = 'New 6-digit PIN';
+  } else if (active) {
     info.textContent = `Login active — ${who} signs in at ${page} with phone ${record.loginPhone} and their PIN.`;
-    createBox.hidden = true;
+    loginBtn.textContent = 'Change PIN';
+    pinLabel.textContent = 'New 6-digit PIN';
   } else {
     info.textContent = `No login yet. Set a PIN to let this ${who} sign in with their phone number.`;
     loginBtn.textContent = 'Create Login';
-    createBox.hidden = false;
+    pinLabel.textContent = 'Set a 6-digit PIN';
   }
-  if (!canManageLogin(prefix)) createBox.hidden = true;
+  createBox.hidden = !canManageLogin(prefix);
 }
 
 function renderMentorLogin(m) {
@@ -1675,24 +1726,47 @@ Object.entries(loginKinds).forEach(([prefix, kind]) => {
       return;
     }
 
+    const replacing = !!record.loginUid;
     btn.disabled = true;
-    status.textContent = 'Creating login…';
+    status.textContent = replacing ? 'Updating PIN…' : 'Creating login…';
     const tempAuth = getSecondaryAuth();
     try {
-      const cred = await createUserWithEmailAndPassword(tempAuth, kind.email(phone), pin);
+      // The next free email version for this phone: one past the stored
+      // version when replacing this person's own login, skipping any taken
+      // by older, retired accounts.
+      const versionRef = doc(db, 'loginVersions', await loginVersionKey(prefix, phone));
+      let version = 1;
+      try {
+        const snap = await getDoc(versionRef);
+        if (snap.exists()) version = snap.data().v || 1;
+      } catch (err) { /* start from 1 */ }
+      if (replacing && record.loginPhone === phone) version += 1;
+      let cred = null;
+      for (let tries = 0; !cred && tries < 20; tries += 1) {
+        try {
+          cred = await createUserWithEmailAndPassword(tempAuth, loginEmail(prefix, phone, version), pin);
+        } catch (err) {
+          if (err.code !== 'auth/email-already-in-use') throw err;
+          version += 1;
+        }
+      }
+      if (!cred) throw new Error('too many old logins for this phone number');
       const uid = cred.user.uid;
       await signOut(tempAuth);
+      // Record the new login first: if that's refused, the old one still works.
       await setDoc(doc(db, kind.loginsCollection, uid), { [kind.idField]: record.id, phone, createdAt: serverTimestamp() });
-      // Moving to a new phone: the old auth account can't be deleted from the
-      // browser, but without its login doc it can no longer see anything.
+      await setDoc(versionRef, { v: version, updatedAt: serverTimestamp() });
+      // The old auth account can't be deleted from the browser, but without
+      // its login doc it can no longer see anything.
       if (record.loginUid && record.loginUid !== uid) await deleteDoc(doc(db, kind.loginsCollection, record.loginUid));
       await updateDoc(doc(db, kind.collection, record.id), { loginUid: uid, loginPhone: phone, updatedAt: serverTimestamp() });
+      if (role.admin) {
+        await setDoc(doc(db, 'loginPins', pinDocId(prefix, record)), { pin, phone, loginUid: uid, updatedAt: serverTimestamp() });
+      }
       if (prefix === 'cust') await syncCustomerView({ ...record, loginUid: uid });
-      status.textContent = 'Login created.';
+      status.textContent = replacing ? `PIN updated. The old PIN no longer works.` : 'Login created.';
     } catch (err) {
-      status.textContent = err.code === 'auth/email-already-in-use'
-        ? 'A login already exists for this phone number.'
-        : 'Could not create login: ' + err.message;
+      status.textContent = 'Could not save the PIN: ' + err.message;
     } finally {
       btn.disabled = false;
     }

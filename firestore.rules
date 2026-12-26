@@ -169,6 +169,17 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['subscriberId', 'branchId', 'date', 'breakfast', 'lunch', 'dinner', 'updatedAt']);
       allow delete: if isAdmin();
     }
+    // Which email version a phone's login currently uses (js/login-email.js),
+    // read by the sign-in pages before anyone is signed in. Ids are hashes,
+    // so this lists no phone numbers.
+    match /loginVersions/{key} {
+      allow read: if true;
+      allow write: if isAdmin() || canEdit('team') || canEdit('subscribers');
+    }
+    // Copies of current PINs so the admin can look them up. Admin only.
+    match /loginPins/{docId} {
+      allow read, write: if isAdmin();
+    }
     // Branch users with team edit access can set up logins for their
     // branch's mentors / executives.
     match /deliveryLogins/{uid} {
