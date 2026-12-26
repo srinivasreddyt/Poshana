@@ -10,6 +10,12 @@
 //   - deliveries and consultations filtered on their subscriberId.
 // Meals are due breakfast, lunch and dinner Monday–Saturday within the
 // subscription; Sunday is the day off.
+//
+// Customers can cancel (and restore) tomorrow's meals, any time today:
+// mealSkips/{subscriberId}_{date} with breakfast / lunch / dinner true when
+// cancelled. Firestore rules only accept tomorrow's date (India time), so
+// once tomorrow becomes today it's locked. Delivery executives see these
+// meals as cancelled and reports leave them out.
 // ============================================
 const firebaseConfig = {
   apiKey: "AIzaSyA6q2cN75_iHY9-hzyb6C6gObjrUBFOH94",
@@ -25,7 +31,7 @@ const {
   getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged,
 } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js');
 const {
-  getFirestore, collection, query, where, onSnapshot, doc, getDoc,
+  getFirestore, collection, query, where, onSnapshot, doc, getDoc, setDoc, serverTimestamp,
 } = await import('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
 
 const app = initializeApp(firebaseConfig);
@@ -41,7 +47,9 @@ const MEALS = [['breakfast', 'Breakfast', '🍳'], ['lunch', 'Lunch', '🍱'], [
 const PLAN_STATUS = { active: ['Active', 'badge-new'], paused: ['Paused', 'badge-paused'], cancelled: ['Cancelled', 'badge-closed'] };
 
 let me = null; // customers/{id} document
+let mySubscriberId = null;
 let deliveries = new Map(); // 'YYYY-MM-DD' -> delivery doc
+let skips = new Map(); // 'YYYY-MM-DD' -> meals the customer cancelled
 let consultations = [];
 let unsubscribers = [];
 let monthCursor = null; // first day of the month shown in "Meals delivered"
@@ -110,7 +118,9 @@ function stopListening() {
   unsubscribers.forEach((fn) => fn());
   unsubscribers = [];
   me = null;
+  mySubscriberId = null;
   deliveries = new Map();
+  skips = new Map();
   consultations = [];
 }
 
@@ -121,6 +131,12 @@ function showLoadError(err) {
 }
 
 function startListening(subscriberId) {
+  mySubscriberId = subscriberId;
+  unsubscribers.push(onSnapshot(query(collection(db, 'mealSkips'), where('subscriberId', '==', subscriberId)), (snap) => {
+    skips = new Map(snap.docs.map((d) => [d.data().date, d.data()]));
+    render();
+  }, showLoadError));
+
   unsubscribers.push(onSnapshot(doc(db, 'customers', subscriberId), (snap) => {
     me = snap.exists() ? snap.data() : null;
     render();
@@ -171,6 +187,13 @@ function escapeHtml(str) {
 }
 
 const todayYmd = () => ymd(new Date());
+const tomorrowYmd = () => {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return ymd(d);
+};
+
+const isCancelled = (date, meal) => !deliveries.get(date)?.[meal] && !!skips.get(date)?.[meal];
 
 function subscriptionRange() {
   const start = toDate(me?.startDate);
@@ -207,6 +230,7 @@ function render() {
   }
   renderPlan();
   renderToday();
+  renderTomorrow();
   renderPeople();
   renderMonth();
   renderConsultations();
@@ -249,6 +273,7 @@ function mealStatusHtml(date, meal, rec) {
   if (done) {
     return `<span class="meal-state done">✓ Delivered${done.at ? ` · ${formatTime(done.at)}` : ''}</span>`;
   }
+  if (isCancelled(date, meal)) return '<span class="meal-state upcoming">Cancelled by you</span>';
   if (date > todayYmd()) return '<span class="meal-state upcoming">Upcoming</span>';
   if (date === todayYmd()) return '<span class="meal-state pending">On its way</span>';
   return '<span class="meal-state missed">Not delivered</span>';
@@ -273,6 +298,76 @@ function renderToday() {
       <strong>${label}</strong>
       ${mealStatusHtml(today, meal, rec)}
     </div>`).join('');
+}
+
+// ---------- Tomorrow (cancel / restore) ----------
+let savingMeal = null; // the meal being saved, so its button shows "Saving…"
+
+function renderTomorrow() {
+  const date = tomorrowYmd();
+  document.getElementById('tomorrow-date').textContent = formatDate(parseYmd(date), { weekday: 'long', day: 'numeric', month: 'short' });
+  const note = document.getElementById('tomorrow-note');
+  const box = document.getElementById('tomorrow-meals');
+  if (parseYmd(date).getDay() === 0) {
+    note.textContent = '';
+    box.innerHTML = '<p class="cust-empty">Tomorrow is Sunday — no deliveries.</p>';
+    return;
+  }
+  if (!isMealDay(date) || me.status !== 'active') {
+    note.textContent = '';
+    box.innerHTML = '<p class="cust-empty">No meals are scheduled for tomorrow.</p>';
+    return;
+  }
+  note.textContent = 'Not hungry or away? Cancel any of tomorrow\'s meals before midnight tonight. You can restore them until then too.';
+  const skip = skips.get(date) || {};
+  const allCancelled = MEALS.every(([meal]) => skip[meal]);
+  box.innerHTML = MEALS.map(([meal, label, icon]) => {
+    const cancelled = !!skip[meal];
+    const busy = savingMeal === meal || savingMeal === 'all';
+    return `
+      <div class="tomorrow-row ${cancelled ? 'is-cancelled' : ''}">
+        <span class="meal-icon">${icon}</span>
+        <span class="tomorrow-meal"><strong>${label}</strong><span class="cust-muted">${cancelled ? 'Cancelled' : 'Will be delivered'}</span></span>
+        <button type="button" class="btn btn-sm ${cancelled ? 'btn-primary' : 'btn-outline'}" data-meal="${meal}" ${busy ? 'disabled' : ''}>
+          ${busy ? 'Saving…' : cancelled ? 'Restore' : 'Cancel'}
+        </button>
+      </div>`;
+  }).join('') + `
+    <button type="button" class="btn-clear-filters tomorrow-all" data-meal="all" ${savingMeal ? 'disabled' : ''}>
+      ${allCancelled ? 'Restore all of tomorrow\'s meals' : 'Cancel all of tomorrow\'s meals'}
+    </button>`;
+  box.querySelectorAll('button[data-meal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const meals = btn.dataset.meal === 'all' ? MEALS.map(([m]) => m) : [btn.dataset.meal];
+      const cancel = btn.dataset.meal === 'all' ? !allCancelled : !skip[btn.dataset.meal];
+      saveTomorrow(btn.dataset.meal, meals, cancel);
+    });
+  });
+}
+
+async function saveTomorrow(key, meals, cancel) {
+  const date = tomorrowYmd();
+  const status = document.getElementById('tomorrow-status');
+  savingMeal = key;
+  status.textContent = '';
+  renderTomorrow();
+  try {
+    await setDoc(doc(db, 'mealSkips', `${mySubscriberId}_${date}`), {
+      subscriberId: mySubscriberId,
+      branchId: me.branchId || null,
+      date,
+      ...Object.fromEntries(meals.map((m) => [m, cancel])),
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+    status.textContent = cancel ? 'Done — we won\'t deliver that tomorrow.' : 'Done — it\'s back on for tomorrow.';
+  } catch (err) {
+    status.textContent = err.code === 'permission-denied'
+      ? 'That day is locked now. Please call us if you need a change.'
+      : 'Could not save: ' + err.message;
+  } finally {
+    savingMeal = null;
+    renderTomorrow();
+  }
 }
 
 function personHtml(person, role, extra = '') {
@@ -335,7 +430,7 @@ function renderMonth() {
     const rec = deliveries.get(value);
     MEALS.forEach(([meal]) => {
       if (rec?.[meal]) delivered += 1;
-      if (isMealDay(value) && value <= today) {
+      if (isMealDay(value) && value <= today && !isCancelled(value, meal)) {
         due += 1;
         if (!rec?.[meal] && value < today) missed += 1;
       }
@@ -358,9 +453,12 @@ function renderMonth() {
     const rec = deliveries.get(value);
     const pills = MEALS.map(([meal, label]) => {
       const done = rec?.[meal];
-      const state = done ? 'done' : value > today ? 'upcoming' : value === today ? 'pending' : 'missed';
-      const title = done ? `${label} delivered${done.at ? ` at ${formatTime(done.at)}` : ''}` : label;
-      return `<span class="meal-pill ${state}" title="${escapeHtml(title)}">${state === 'done' ? '✓' : state === 'missed' ? '✗' : '·'} ${label}</span>`;
+      const state = done ? 'done' : isCancelled(value, meal) ? 'cancelled'
+        : value > today ? 'upcoming' : value === today ? 'pending' : 'missed';
+      const title = done ? `${label} delivered${done.at ? ` at ${formatTime(done.at)}` : ''}`
+        : state === 'cancelled' ? `${label} cancelled by you` : label;
+      const mark = { done: '✓', missed: '✗', cancelled: '–' }[state] || '·';
+      return `<span class="meal-pill ${state}" title="${escapeHtml(title)}">${mark} ${label}</span>`;
     }).join('');
     return `
       <div class="day-row ${value === today ? 'is-today' : ''}">

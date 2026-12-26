@@ -71,6 +71,11 @@ service cloud.firestore {
     function isMyCustomerRecord(data) {
       return isCustomer() && data.subscriberId == mySubscriberId();
     }
+    // 'YYYY-MM-DD' is tomorrow in India (UTC+5:30).
+    function isTomorrowInIndia(date) {
+      return timestamp.date(int(date[0:4]), int(date[5:7]), int(date[8:10]))
+        == (request.time + duration.value(330, 'm')).date() + duration.value(1, 'd');
+    }
 
     match /enquiries/{docId} {
       allow create: if request.resource.data.status == 'new';
@@ -145,6 +150,23 @@ service cloud.firestore {
             && notFuture(request.resource.data.date)
             && deliveryId == request.resource.data.subscriberId + '_' + request.resource.data.date
             && get(/databases/$(database)/documents/subscribers/$(request.resource.data.subscriberId)).data.branchId == myDeBranch());
+      allow delete: if isAdmin();
+    }
+    // Meals a customer cancelled ({subscriberId}_{YYYY-MM-DD}; breakfast /
+    // lunch / dinner true when cancelled). Customers may only change their
+    // own, and only for tomorrow; executives and report viewers of the
+    // branch read them.
+    match /mealSkips/{skipId} {
+      allow read: if isAdmin()
+        || isMyCustomerRecord(resource.data)
+        || (isDeliveryExec() && myDeBranch() != null && resource.data.branchId == myDeBranch())
+        || (canView('reports') && inMyBranch(resource.data));
+      allow create, update: if isCustomer()
+        && request.resource.data.subscriberId == mySubscriberId()
+        && skipId == mySubscriberId() + '_' + request.resource.data.date
+        && isTomorrowInIndia(request.resource.data.date)
+        && request.resource.data.branchId == get(/databases/$(database)/documents/subscribers/$(mySubscriberId())).data.get('branchId', null)
+        && request.resource.data.keys().hasOnly(['subscriberId', 'branchId', 'date', 'breakfast', 'lunch', 'dinner', 'updatedAt']);
       allow delete: if isAdmin();
     }
     // Branch users with team edit access can set up logins for their

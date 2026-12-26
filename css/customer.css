@@ -142,6 +142,27 @@
 .meal-pill.missed { background: #f8e3df; color: #b4432f; }
 .meal-pill.pending { background: #fdf0d9; color: #9a6514; }
 .meal-pill.upcoming { background: var(--cream-dark); color: var(--text-muted); }
+.meal-pill.cancelled { background: var(--cream-dark); color: var(--text-muted); text-decoration: line-through; }
+
+/* Tomorrow */
+.tomorrow-note { margin: -6px 0 12px; }
+.tomorrow-list { display: flex; flex-direction: column; gap: 8px; }
+.tomorrow-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--cream);
+}
+.tomorrow-row.is-cancelled { opacity: 0.75; }
+.tomorrow-row.is-cancelled strong { text-decoration: line-through; }
+.tomorrow-meal { flex: 1; }
+.tomorrow-meal strong { display: block; color: var(--green-900); }
+.tomorrow-row .btn { min-width: 96px; }
+.tomorrow-all { align-self: flex-start; margin-top: 4px; }
+#tomorrow-status:empty { display: none; }
 
 /* Consultations */
 .consult { padding: 12px 0; border-bottom: 1px solid var(--border); }

@@ -43,6 +43,7 @@ const loginError = document.getElementById('login-error');
 let exec = null; // { id, name, branchId, ... }
 let subs = []; // every subscriber in the executive's branch
 let deliveries = new Map(); // subscriberId -> delivery doc for state.date
+let skips = new Map(); // subscriberId -> meals the customer cancelled for state.date
 let unsubscribers = [];
 let unsubscribeDeliveries = null;
 
@@ -122,6 +123,7 @@ function stopListening() {
   if (unsubscribeDeliveries) unsubscribeDeliveries();
   unsubscribeDeliveries = null;
   deliveries = new Map();
+  skips = new Map();
 }
 
 function startListening() {
@@ -147,18 +149,21 @@ function startListening() {
   listenDeliveries();
 }
 
-// Re-subscribes to the delivery docs of the selected date.
+// Re-subscribes to the delivery docs, and the meals customers cancelled
+// (mealSkips), of the selected date.
 function listenDeliveries() {
   if (unsubscribeDeliveries) unsubscribeDeliveries();
   unsubscribeDeliveries = null;
   deliveries = new Map();
+  skips = new Map();
   if (!exec?.branchId || !state.date) {
     render();
     return;
   }
   const date = state.date;
-  unsubscribeDeliveries = onSnapshot(
-    query(collection(db, 'deliveries'), where('branchId', '==', exec.branchId), where('date', '==', date)),
+  const forDate = (name) => query(collection(db, name), where('branchId', '==', exec.branchId), where('date', '==', date));
+  const stopDeliveries = onSnapshot(
+    forDate('deliveries'),
     (snap) => {
       if (date !== state.date) return;
       deliveries = new Map(snap.docs.map((d) => [d.data().subscriberId, d.data()]));
@@ -166,6 +171,16 @@ function listenDeliveries() {
     },
     (err) => { document.getElementById('date-note').textContent = 'Could not load deliveries: ' + err.message; },
   );
+  const stopSkips = onSnapshot(
+    forDate('mealSkips'),
+    (snap) => {
+      if (date !== state.date) return;
+      skips = new Map(snap.docs.map((d) => [d.data().subscriberId, d.data()]));
+      render();
+    },
+    (err) => console.warn('Could not load cancelled meals', err),
+  );
+  unsubscribeDeliveries = () => { stopDeliveries(); stopSkips(); };
   render();
 }
 
@@ -200,6 +215,11 @@ function coversDate(sub, value) {
 // subscription covers it, and never on Sundays.
 function isDeliverable(sub) {
   return !!state.date && !isSunday(state.date) && (sub.status || 'active') === 'active' && coversDate(sub, state.date);
+}
+
+// Whether the customer cancelled this meal for the selected date.
+function isCancelled(subscriberId, meal) {
+  return !!skips.get(subscriberId)?.[meal];
 }
 
 const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner']];
@@ -393,10 +413,13 @@ function renderTable() {
     ? 'Sunday — no deliveries (cheat day).'
     : 'Upcoming day — meals can be marked delivered on the day itself.';
 
+  // Meals to deliver: every meal of a deliverable subscriber, except those
+  // the customer cancelled.
   const deliverable = filtered.filter(isDeliverable);
-  const delivered = deliverable.reduce((n, s) => n + MEALS.filter(([meal]) => deliveries.get(s.id)?.[meal]).length, 0);
+  const mealsToDeliver = deliverable.flatMap((s) => MEALS.filter(([meal]) => !isCancelled(s.id, meal)).map(([meal]) => [s.id, meal]));
+  const delivered = mealsToDeliver.filter(([id, meal]) => deliveries.get(id)?.[meal]).length;
   document.getElementById('stat-delivered-box').hidden = !showMeals;
-  document.getElementById('stat-delivered').textContent = `${delivered}/${deliverable.length * MEALS.length}`;
+  document.getElementById('stat-delivered').textContent = `${delivered}/${mealsToDeliver.length}`;
 
   document.getElementById('stat-shown').textContent = filtered.length;
   tbody.innerHTML = '';
@@ -408,6 +431,7 @@ function renderTable() {
     const mealCells = !showMeals ? '' : MEALS.map(([meal, label]) => {
       if (!isDeliverable(s)) return '<td class="meal-cell">—</td>';
       const done = record[meal];
+      if (!done && isCancelled(s.id, meal)) return '<td class="meal-cell"><span class="meal-cancelled" title="Cancelled by the customer">Cancelled</span></td>';
       const title = done ? `${label} delivered by ${done.byName || 'an executive'}${done.at ? ' at ' + formatTime(done.at) : ''}`
         : future ? 'Can be marked on the day' : `Mark ${label.toLowerCase()} delivered`;
       return `<td class="meal-cell"><label class="meal-check" title="${escapeHtml(title)}"><input type="checkbox" data-meal="${meal}" aria-label="${label}"${done ? ' checked' : ''}${future ? ' disabled' : ''}></label></td>`;
@@ -495,7 +519,8 @@ function renderSubDrawer() {
     const record = deliveries.get(s.id) || {};
     list.innerHTML = MEALS.map(([meal, label]) => {
       const done = record[meal];
-      const detail = done ? `✅ Delivered by ${escapeHtml(done.byName || 'an executive')}${done.at ? ' at ' + formatTime(done.at) : ''}` : '⬜ Not delivered yet';
+      const detail = done ? `✅ Delivered by ${escapeHtml(done.byName || 'an executive')}${done.at ? ' at ' + formatTime(done.at) : ''}`
+        : isCancelled(s.id, meal) ? '🚫 Cancelled by the customer — don\'t deliver' : '⬜ Not delivered yet';
       return `<div class="drawer-meta-row"><span>${label}</span><span>${detail}</span></div>`;
     }).join('');
   }

@@ -2305,7 +2305,9 @@ function createPeriodPicker(prefix, onChange) {
 
 const reportState = { from: '', to: '', search: '', subscriberId: null, execFilter: 'all' };
 let reportDeliveries = []; // delivery docs in [from, to]
+let reportSkips = []; // mealSkips docs in [from, to]: meals customers cancelled
 let unsubscribeReportSnapshot = null;
+let unsubscribeReportSkips = null;
 let reportListenedRange = '';
 let reportTabOpened = false; // deliveries are only loaded once the tab is used
 
@@ -2374,13 +2376,27 @@ function ensureReportListener() {
     },
     (err) => { loading.textContent = 'Could not load deliveries: ' + err.message; },
   );
+  // Meals customers cancelled (customer portal), queried the same way.
+  unsubscribeReportSkips = onSnapshot(
+    role.admin
+      ? query(collection(db, 'mealSkips'), where('date', '>=', from), where('date', '<=', to))
+      : query(collection(db, 'mealSkips'), where('branchId', '==', role.branchId)),
+    (snap) => {
+      reportSkips = snap.docs.map((d) => d.data()).filter((d) => d.date >= from && d.date <= to);
+      renderReport();
+    },
+    (err) => console.warn('Could not load cancelled meals', err),
+  );
 }
 
 function stopReportListener() {
   if (unsubscribeReportSnapshot) unsubscribeReportSnapshot();
+  if (unsubscribeReportSkips) unsubscribeReportSkips();
   unsubscribeReportSnapshot = null;
+  unsubscribeReportSkips = null;
   reportListenedRange = '';
   reportDeliveries = [];
+  reportSkips = [];
 }
 
 function populateReportExecFilter() {
@@ -2397,14 +2413,24 @@ function populateReportExecFilter() {
   select.value = reportState.execFilter;
 }
 
-// Map of subscriberId -> Map of date -> delivery doc.
+// Map of subscriberId -> Map of date -> delivery doc. A day's meals the
+// customer cancelled are attached as rec.skipped ({ breakfast: true, … }).
 function deliveriesBySubscriber() {
   const bySub = new Map();
-  reportDeliveries.forEach((rec) => {
-    if (!bySub.has(rec.subscriberId)) bySub.set(rec.subscriberId, new Map());
-    bySub.get(rec.subscriberId).set(rec.date, rec);
-  });
+  const dayOf = (subscriberId, date) => {
+    if (!bySub.has(subscriberId)) bySub.set(subscriberId, new Map());
+    const days = bySub.get(subscriberId);
+    if (!days.has(date)) days.set(date, { date });
+    return days.get(date);
+  };
+  reportDeliveries.forEach((rec) => Object.assign(dayOf(rec.subscriberId, rec.date), rec));
+  reportSkips.forEach((skip) => { dayOf(skip.subscriberId, skip.date).skipped = skip; });
   return bySub;
+}
+
+// A meal the customer cancelled and that wasn't delivered anyway.
+function isSkipped(rec, meal) {
+  return !rec?.[meal] && !!rec?.skipped?.[meal];
 }
 
 // The due dates of a subscriber inside [from, to]: Monday–Saturday within
@@ -2430,14 +2456,19 @@ function buildReportRow(sub, days) {
       if (date > lastDelivery) lastDelivery = date;
     });
   });
-  // Today's unticked meals are still pending rather than missed.
+  // Meals the customer cancelled are neither expected nor missed; today's
+  // unticked meals are still pending rather than missed.
   const today = toDateInputValue(new Date());
   const due = dueDates(sub, from, to);
-  const unticked = (d) => MEALS.filter(([meal]) => !days.get(d)?.[meal]).length;
+  const countMeals = (d, test) => MEALS.filter(([meal]) => test(days.get(d), meal)).length;
+  const unticked = (d) => countMeals(d, (rec, meal) => !rec?.[meal] && !isSkipped(rec, meal));
+  const skipped = due.reduce((n, d) => n + countMeals(d, isSkipped), 0);
   const missed = due.filter((d) => d < today).reduce((n, d) => n + unticked(d), 0);
   const pending = due.includes(today) ? unticked(today) : 0;
   const delivered = counts.breakfast + counts.lunch + counts.dinner;
-  return { sub, counts, delivered, daysDue: due.length, expected: due.length * MEALS.length, missed, pending, lastDelivery };
+  return {
+    sub, counts, delivered, daysDue: due.length, expected: due.length * MEALS.length - skipped, skipped, missed, pending, lastDelivery,
+  };
 }
 
 function getReportRows() {
@@ -2485,6 +2516,7 @@ function renderReport() {
       <td>${r.counts.breakfast}</td>
       <td>${r.counts.lunch}</td>
       <td>${r.counts.dinner}</td>
+      <td>${r.skipped}</td>
       <td><strong>${r.delivered}</strong> / ${r.expected}</td>
       <td class="${r.missed ? 'report-missed' : ''}">${r.missed}</td>
       <td>${r.lastDelivery ? formatShortDate(parseDateInput(r.lastDelivery)) : '—'}</td>
@@ -2653,7 +2685,8 @@ function dailyLogEntries(sub, days) {
         date,
         day,
         meal: label,
-        status: done ? 'Delivered' : date > today ? 'Upcoming' : date === today ? 'Pending' : 'Missed',
+        status: done ? 'Delivered' : isSkipped(rec, meal) ? 'Cancelled by customer'
+          : date > today ? 'Upcoming' : date === today ? 'Pending' : 'Missed',
         by: done?.byName || '',
         time: done ? formatMealTime(done.at) : '',
       });
@@ -2680,13 +2713,14 @@ const SUMMARY_COLUMNS = [
   { header: 'Lunches', width: 10, align: 'center' },
   { header: 'Dinners', width: 10, align: 'center' },
   { header: 'Delivered', width: 11, align: 'center' },
+  { header: 'Cancelled by customer', width: 12, align: 'center' },
   { header: 'Expected', width: 11, align: 'center' },
   { header: 'Missed', width: 10, align: 'center' },
   { header: 'Pending today', width: 11, align: 'center' },
   { header: 'Delivery rate', width: 11, align: 'center', numFmt: '0%' },
   { header: 'Last delivery', width: 15, align: 'center', numFmt: 'dd mmm yyyy' },
 ];
-const MISSED_COL = 13;
+const MISSED_COL = 14;
 
 const LOG_COLUMNS = [
   { header: 'Date', width: 14, numFmt: 'dd mmm yyyy' },
@@ -2724,11 +2758,11 @@ document.getElementById('report-csv-btn').addEventListener('click', (e) => withB
     rows: rows.map((r) => [
       r.sub.name, r.sub.phone, r.sub.branchName, r.sub.plan, subStatusLabel[r.sub.status] || r.sub.status,
       r.sub.deliveryExecName || 'Unassigned', r.daysDue,
-      r.counts.breakfast, r.counts.lunch, r.counts.dinner, r.delivered,
+      r.counts.breakfast, r.counts.lunch, r.counts.dinner, r.delivered, r.skipped,
       r.expected, r.missed, r.pending, deliveryRateValue(r), excelDate(r.lastDelivery),
     ]),
     totals: ['TOTAL', '', '', '', '', '', sum('daysDue'),
-      sumMeal('breakfast'), sumMeal('lunch'), sumMeal('dinner'), sum('delivered'),
+      sumMeal('breakfast'), sumMeal('lunch'), sumMeal('dinner'), sum('delivered'), sum('skipped'),
       totals.expected, totals.missed, totals.pending, deliveryRateValue(totals), null],
     styleRow: (row, values) => {
       if (values[MISSED_COL - 1] > 0) row.getCell(MISSED_COL).font = { bold: true, color: { argb: XL_COLORS.red } };
@@ -2810,6 +2844,7 @@ function renderReportDrawer() {
     ['Breakfast', row.counts.breakfast],
     ['Lunch', row.counts.lunch],
     ['Dinner', row.counts.dinner],
+    ['Cancelled', row.skipped],
   ].map(([label, value]) => `<div><strong>${value}</strong><span>${label}</span></div>`).join('');
 
   const tbody = document.getElementById('report-days-tbody');
@@ -2825,6 +2860,7 @@ function renderReportDrawer() {
       tr.innerHTML = `<td>${label}</td>` + MEALS.map(([meal]) => {
         const done = rec[meal];
         if (done) return `<td class="report-done">✓ ${escapeHtml(formatMealTime(done.at))}<br><small>${escapeHtml(done.byName || '')}</small></td>`;
+        if (isSkipped(rec, meal)) return '<td class="report-off">Cancelled by customer</td>';
         if (date > today) return '<td class="report-off">—</td>';
         return date === today ? '<td class="report-off">Pending</td>' : '<td class="report-missed">✗ Missed</td>';
       }).join('');
