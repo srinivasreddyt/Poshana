@@ -743,6 +743,22 @@
       </div>
     </form>
 
+    <div id="cust-login-section" class="assigned-section" hidden>
+      <span class="drawer-section-label">Customer Login</span>
+      <p id="cust-login-info" class="form-note mt-0"></p>
+      <p class="form-note mt-0">They see their plan, dietician, delivery executive, meals delivered and consultation advice. Your notes and other admin details stay private.</p>
+      <div id="cust-login-create">
+        <div class="field">
+          <label for="cust-login-pin">Set a 6-digit PIN</label>
+          <input type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" id="cust-login-pin" autocomplete="new-password" placeholder="••••••">
+        </div>
+        <div class="drawer-save-row">
+          <button type="button" id="cust-login-btn" class="btn btn-primary">Create Login</button>
+          <span id="cust-login-status" class="drawer-save-status"></span>
+        </div>
+      </div>
+    </div>
+
     <div id="sub-consult-section" class="assigned-section" hidden>
       <span class="drawer-section-label">Health profile</span>
       <div id="sub-profile" class="profile-box"></div>

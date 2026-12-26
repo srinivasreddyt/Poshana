@@ -619,6 +619,7 @@ function startListeningSubscribers() {
     renderRevenue();
     if (activeDeId && !deDrawer.hidden) renderAssignedList('de', 'deliveryExecId', activeDeId, closeDeDrawer);
     if (activeMentorId && !mentorDrawer.hidden) renderAssignedList('mentor', 'mentorId', activeMentorId, closeMentorDrawer);
+    if (activeSubscriberId && !subDrawer.hidden) renderLogin('cust', allSubscribers.find((s) => s.id === activeSubscriberId));
   }, (err) => {
     loadingState.textContent = 'Could not load subscribers: ' + err.message;
   });
@@ -997,6 +998,9 @@ function openSubscriberDrawer(id) {
   updateComputedEndPreview();
   loadSubscriberConsultations(activeSubscriberId);
   lockDrawerForm('subscriber-form', can('subscribers', 'edit'));
+  renderLogin('cust', sub);
+  // Keeps the customer's copy fresh (e.g. after a branch contact change).
+  if (sub?.loginUid && can('subscribers', 'edit')) syncCustomerView(sub);
 
   subDrawer.hidden = false;
 }
@@ -1074,6 +1078,47 @@ document.getElementById('add-subscriber-btn').addEventListener('click', () => op
 document.getElementById('sub-drawer-close').addEventListener('click', closeSubscriberDrawer);
 document.getElementById('sub-drawer-backdrop').addEventListener('click', closeSubscriberDrawer);
 
+// ---------- Customer view ----------
+// A customer with a login reads only customers/{subscriberId}: a copy of
+// the details they may see (plan, dates, branch contact, dietician and
+// delivery executive contacts), never admin notes or payments. It is
+// rewritten whenever the subscriber, their mentor or executive is saved, a
+// customer login is created, or the subscriber is opened by an editor.
+// `overrides` supplies a just-saved mentor / executive before the
+// listeners catch up. Failures are logged, never shown as a save error.
+async function syncCustomerView(sub, overrides = {}) {
+  if (!sub?.loginUid) return;
+  const mentor = sub.mentorId ? overrides.mentor || allMentors.find((m) => m.id === sub.mentorId) : null;
+  const exec = sub.deliveryExecId ? overrides.deliveryExec || allDeliveryExecs.find((d) => d.id === sub.deliveryExecId) : null;
+  const branch = allBranches.find((b) => b.id === sub.branchId);
+  try {
+    await setDoc(doc(db, 'customers', sub.id), {
+      subscriberId: sub.id,
+      name: sub.name || '',
+      phone: sub.phone || '',
+      plan: sub.plan || '',
+      status: sub.status || 'active',
+      startDate: sub.startDate || null,
+      endDate: sub.endDate || null,
+      durationMonths: sub.durationMonths || null,
+      branchId: sub.branchId || null,
+      branchName: sub.branchName || '',
+      branchContact: branch?.contactNumber || '',
+      mentor: mentor ? { name: mentor.name || '', phone: mentor.phone || '', specialization: mentor.specialization || '' } : null,
+      deliveryExec: exec ? { name: exec.name || '', phone: exec.phone || '' } : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Could not update the customer view for', sub.id, err);
+  }
+}
+
+// Refreshes the customer views of everyone assigned to a mentor / executive.
+async function syncCustomerViewsFor(field, personId, overrides) {
+  const subs = allSubscribers.filter((s) => s[field] === personId && s.loginUid);
+  await Promise.all(subs.map((s) => syncCustomerView(s, overrides)));
+}
+
 subForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const saveStatus = document.getElementById('sub-save-status');
@@ -1127,6 +1172,8 @@ subForm.addEventListener('submit', async (e) => {
   try {
     if (activeSubscriberId) {
       await updateDoc(doc(db, 'subscribers', activeSubscriberId), data);
+      const existing = allSubscribers.find((s) => s.id === activeSubscriberId);
+      await syncCustomerView({ ...existing, ...data, id: activeSubscriberId });
     } else {
       await addDoc(collection(db, 'subscribers'), { ...data, createdAt: serverTimestamp() });
     }
@@ -1365,6 +1412,7 @@ deForm.addEventListener('submit', async (e) => {
   try {
     if (activeDeId) {
       await updateDoc(doc(db, 'deliveryExecutives', activeDeId), data);
+      await syncCustomerViewsFor('deliveryExecId', activeDeId, { deliveryExec: { id: activeDeId, ...data } });
     } else {
       await addDoc(collection(db, 'deliveryExecutives'), { ...data, createdAt: serverTimestamp() });
     }
@@ -1533,6 +1581,18 @@ const loginKinds = {
     idField: 'deliveryExecId',
     active: () => allDeliveryExecs.find((x) => x.id === activeDeId),
   },
+  // Customers sign in on customer.html and only read customers/{id} (a
+  // copy of their details kept by syncCustomerView), their deliveries and
+  // consultations.
+  cust: {
+    who: 'customer',
+    page: 'customer.html',
+    email: (phone) => `c${normalizePhone(phone)}@poshana-customer.local`,
+    collection: 'subscribers',
+    loginsCollection: 'customerLogins',
+    idField: 'subscriberId',
+    active: () => allSubscribers.find((x) => x.id === activeSubscriberId),
+  },
   // Branch users sign in on this page (Branch staff sign-in).
   bu: {
     who: 'branch user',
@@ -1545,10 +1605,12 @@ const loginKinds = {
   },
 };
 
-// Only the admin manages branch users; mentor / executive logins need edit
-// access to Mentors & Delivery Executives.
+// Only the admin manages branch users; customer logins need edit access to
+// Subscribers, mentor / executive logins to Mentors & Delivery Executives.
 function canManageLogin(prefix) {
-  return prefix === 'bu' ? !!role?.admin : can('team', 'edit');
+  if (prefix === 'bu') return !!role?.admin;
+  if (prefix === 'cust') return can('subscribers', 'edit');
+  return can('team', 'edit');
 }
 
 function renderLogin(prefix, record) {
@@ -1625,6 +1687,7 @@ Object.entries(loginKinds).forEach(([prefix, kind]) => {
       // browser, but without its login doc it can no longer see anything.
       if (record.loginUid && record.loginUid !== uid) await deleteDoc(doc(db, kind.loginsCollection, record.loginUid));
       await updateDoc(doc(db, kind.collection, record.id), { loginUid: uid, loginPhone: phone, updatedAt: serverTimestamp() });
+      if (prefix === 'cust') await syncCustomerView({ ...record, loginUid: uid });
       status.textContent = 'Login created.';
     } catch (err) {
       status.textContent = err.code === 'auth/email-already-in-use'
@@ -1817,6 +1880,7 @@ mentorForm.addEventListener('submit', async (e) => {
   try {
     if (activeMentorId) {
       await updateDoc(doc(db, 'mentors', activeMentorId), data);
+      await syncCustomerViewsFor('mentorId', activeMentorId, { mentor: { id: activeMentorId, ...data } });
     } else {
       await addDoc(collection(db, 'mentors'), { ...data, createdAt: serverTimestamp() });
     }

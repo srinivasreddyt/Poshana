@@ -59,6 +59,19 @@ service cloud.firestore {
       return data.branchId == myBranchUser().branchId;
     }
 
+    // Customers (subscribers with a login) see only their own customer
+    // view, deliveries and consultations.
+    function isCustomer() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/customerLogins/$(request.auth.uid));
+    }
+    function mySubscriberId() {
+      return get(/databases/$(database)/documents/customerLogins/$(request.auth.uid)).data.subscriberId;
+    }
+    function isMyCustomerRecord(data) {
+      return isCustomer() && data.subscriberId == mySubscriberId();
+    }
+
     match /enquiries/{docId} {
       allow create: if request.resource.data.status == 'new';
       allow read, update: if isAdmin();
@@ -66,6 +79,24 @@ service cloud.firestore {
     match /branches/{docId} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+    // What a customer may see about themselves, written by the admin panel
+    // (js/admin.js syncCustomerView) whenever the subscriber, their mentor or
+    // executive changes. Branch users who can edit subscribers or the team
+    // keep their branch's views up to date.
+    match /customers/{subscriberId} {
+      allow read: if isAdmin() || (isCustomer() && mySubscriberId() == subscriberId);
+      allow write: if isAdmin()
+        || ((canEdit('subscribers') || canEdit('team'))
+            && inMyBranch(get(/databases/$(database)/documents/subscribers/$(subscriberId)).data));
+    }
+    match /customerLogins/{uid} {
+      allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow create: if isAdmin()
+        || (canEdit('subscribers') && inMyBranch(get(/databases/$(database)/documents/subscribers/$(request.resource.data.subscriberId)).data));
+      allow delete: if isAdmin()
+        || (canEdit('subscribers') && inMyBranch(get(/databases/$(database)/documents/subscribers/$(resource.data.subscriberId)).data));
+      allow update: if isAdmin();
     }
     match /branchUsers/{userId} {
       allow read: if isAdmin() || (isBranchUser() && myBranchUserId() == userId);
@@ -106,7 +137,8 @@ service cloud.firestore {
     match /deliveries/{deliveryId} {
       allow read: if isAdmin()
         || (isDeliveryExec() && myDeBranch() != null && resource.data.branchId == myDeBranch())
-        || (canView('reports') && inMyBranch(resource.data));
+        || (canView('reports') && inMyBranch(resource.data))
+        || isMyCustomerRecord(resource.data);
       allow create, update: if isAdmin()
         || (isDeliveryExec() && myDeBranch() != null
             && request.resource.data.branchId == myDeBranch()
@@ -145,7 +177,8 @@ service cloud.firestore {
     }
     match /consultations/{docId} {
       allow read: if isAdmin() || (isMentor() && resource.data.mentorId == myMentorId())
-        || (canView('subscribers') && inMyBranch(resource.data));
+        || (canView('subscribers') && inMyBranch(resource.data))
+        || isMyCustomerRecord(resource.data);
       allow create: if isMentor()
         && request.resource.data.mentorId == myMentorId()
         && get(/databases/$(database)/documents/subscribers/$(request.resource.data.subscriberId)).data.mentorId == myMentorId();
