@@ -2569,17 +2569,22 @@ function buildReportRow(sub, days) {
     });
   });
   // Meals the customer cancelled are neither expected nor missed; today's
-  // unticked meals are still pending rather than missed.
+  // unticked meals are still pending rather than missed. `skipped` counts
+  // cancellations on any day in the period (tomorrow's included), while
+  // expected / missed only cover days up to today.
   const today = toDateInputValue(new Date());
   const due = dueDates(sub, from, to);
   const countMeals = (d, test) => MEALS.filter(([meal]) => test(days.get(d), meal)).length;
   const unticked = (d) => countMeals(d, (rec, meal) => !rec?.[meal] && !isSkipped(rec, meal));
-  const skipped = due.reduce((n, d) => n + countMeals(d, isSkipped), 0);
+  const skippedDue = due.reduce((n, d) => n + countMeals(d, isSkipped), 0);
+  const skipped = Array.from(days.keys())
+    .filter((d) => d >= from && d <= to)
+    .reduce((n, d) => n + countMeals(d, isSkipped), 0);
   const missed = due.filter((d) => d < today).reduce((n, d) => n + unticked(d), 0);
   const pending = due.includes(today) ? unticked(today) : 0;
   const delivered = counts.breakfast + counts.lunch + counts.dinner;
   return {
-    sub, counts, delivered, daysDue: due.length, expected: due.length * MEALS.length - skipped, skipped, missed, pending, lastDelivery,
+    sub, counts, delivered, daysDue: due.length, expected: due.length * MEALS.length - skippedDue, skipped, missed, pending, lastDelivery,
   };
 }
 
